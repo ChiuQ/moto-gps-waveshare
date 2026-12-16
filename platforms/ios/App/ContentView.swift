@@ -27,7 +27,7 @@ struct ContentView: View {
                 }
         }
         .tint(Moto.ink)
-        .onChange(of: model.destinationQuery) { _, _ in model.destinationQueryDidChange() }
+        .onChange(of: model.destinationQuery) { _ in model.destinationQueryDidChange() }
         .sheet(item: $sheet) { sheet in
             switch sheet {
             case .device:

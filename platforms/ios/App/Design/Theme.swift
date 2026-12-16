@@ -146,7 +146,7 @@ struct MotoPrimaryButtonStyle: ButtonStyle {
             .background(tint.opacity(isEnabled ? 1 : 0.28), in: Capsule())
             .scaleEffect(configuration.isPressed ? 0.98 : 1)
             .opacity(configuration.isPressed ? 0.86 : 1)
-            .animation(.snappy(duration: 0.18), value: configuration.isPressed)
+            .animation(.motoSnappy(duration: 0.18), value: configuration.isPressed)
             .contentShape(Capsule())
     }
 }
@@ -166,7 +166,7 @@ struct MotoCriticalButtonStyle: ButtonStyle {
                 }
             }
             .scaleEffect(configuration.isPressed ? 0.98 : 1)
-            .animation(.snappy(duration: 0.18), value: configuration.isPressed)
+            .animation(.motoSnappy(duration: 0.18), value: configuration.isPressed)
             .contentShape(Capsule())
     }
 }
@@ -184,7 +184,7 @@ struct MotoSecondaryButtonStyle: ButtonStyle {
             .background(Moto.raised, in: Capsule())
             .scaleEffect(configuration.isPressed ? 0.97 : 1)
             .opacity(configuration.isPressed ? 0.8 : 1)
-            .animation(.snappy(duration: 0.18), value: configuration.isPressed)
+            .animation(.motoSnappy(duration: 0.18), value: configuration.isPressed)
             .contentShape(Capsule())
     }
 }
@@ -195,7 +195,7 @@ struct MotoPressableStyle: ButtonStyle {
         configuration.label
             .scaleEffect(configuration.isPressed ? 0.975 : 1)
             .opacity(configuration.isPressed ? 0.85 : 1)
-            .animation(.snappy(duration: 0.18), value: configuration.isPressed)
+            .animation(.motoSnappy(duration: 0.18), value: configuration.isPressed)
     }
 }
 
@@ -245,7 +245,7 @@ struct StatusLamp: View {
                 }
             }
             .onAppear { breathe = isLive }
-            .onChange(of: isLive) { _, live in breathe = live }
+            .onChange(of: isLive) { live in breathe = live }
             .accessibilityHidden(true)
     }
 }

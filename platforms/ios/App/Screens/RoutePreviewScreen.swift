@@ -27,13 +27,13 @@ struct RoutePreviewScreen: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.hidden, for: .navigationBar)
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItem(placement: .navigationBarTrailing) {
                 Button("更换") { model.clearDestination() }
                     .accessibilityLabel("更换目的地")
                     .accessibilityIdentifier("destination-change-button")
             }
         }
-        .sensoryFeedback(.selection, trigger: model.selectedRoutePreviewID)
+        .motoSensoryFeedback(.selection, trigger: model.selectedRoutePreviewID)
     }
 
     // MARK: Map
@@ -45,9 +45,7 @@ struct RoutePreviewScreen: View {
             origin: model.routePreviewOrigin,
             destination: place.location
         )
-        .containerRelativeFrame(.vertical) { length, _ in
-            dynamicTypeSize.isAccessibilitySize ? length * 0.34 : length * 0.5
-        }
+        .frame(height: dynamicTypeSize.isAccessibilitySize ? MotoMetrics.viewportHeight * 0.34 : MotoMetrics.viewportHeight * 0.5)
         .overlay(alignment: .bottom) {
             // Melt the map into the card instead of a hard edge.
             LinearGradient(colors: [.clear, Moto.canvas.opacity(0.9)], startPoint: .top, endPoint: .bottom)
@@ -75,7 +73,7 @@ struct RoutePreviewScreen: View {
                                 candidate: candidate,
                                 isSelected: candidate.id == model.selectedRoutePreviewID
                             ) {
-                                withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) {
+                                withAnimation(reduceMotion ? nil : .motoSnappy(duration: 0.25)) {
                                     model.selectRoutePreview(candidate.id)
                                 }
                             }
@@ -231,7 +229,7 @@ struct RoutePreviewScreen: View {
             LinearGradient(colors: [Moto.canvas.opacity(0), Moto.canvas], startPoint: .top, endPoint: .center)
                 .ignoresSafeArea()
         }
-        .sensoryFeedback(.impact(weight: .medium), trigger: model.isNavigationActive)
+        .motoSensoryFeedback(.impactMedium, trigger: model.isNavigationActive)
     }
 }
 

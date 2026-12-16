@@ -116,7 +116,7 @@ struct SettingsSheet: View {
             }
             .accessibilityIdentifier("settings-sheet")
         }
-        .presentationBackground(Moto.canvas)
+        .motoSheetBackground(Moto.canvas)
     }
 
     private var appVersion: String {

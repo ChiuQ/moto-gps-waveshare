@@ -15,7 +15,7 @@ struct GatewaySettingsView: View {
                     }
                 }
         }
-        .presentationBackground(Moto.canvas)
+        .motoSheetBackground(Moto.canvas)
         .interactiveDismissDisabled(model.isUpdatingGateway)
     }
 }
@@ -124,7 +124,7 @@ struct GatewaySettingsForm: View {
             }
         }
         .onAppear { address = model.isGatewayConfigured ? model.mapGatewayBaseURL.absoluteString : "" }
-        .onChange(of: address) { _, _ in
+        .onChange(of: address) { _ in
             checkTask?.cancel()
             isChecking = false
             message = nil

@@ -44,11 +44,11 @@ struct HomeScreen: View {
                 Button("完成") { searchFocused = false }
             }
         }
-        .animation(reduceMotion ? nil : .smooth(duration: 0.4), value: isSearching)
-        .onChange(of: model.selectedPlace) { _, place in
+        .animation(reduceMotion ? nil : .motoSmooth(duration: 0.4), value: isSearching)
+        .onChange(of: model.selectedPlace) { place in
             if place != nil { searchFocused = false }
         }
-        .onChange(of: model.isNavigationActive) { _, active in
+        .onChange(of: model.isNavigationActive) { active in
             if active { searchFocused = false }
         }
     }
@@ -87,11 +87,9 @@ struct HomeScreen: View {
     private var hero: some View {
         VStack(spacing: 4) {
             DeviceStage(face: RoundFace.current(for: model))
-                .containerRelativeFrame(.vertical) { length, _ in
-                    dynamicTypeSize.isAccessibilitySize
-                        ? min(length * 0.25, 185)
-                        : min(max(length * 0.36, 200), 350)
-                }
+                .frame(height: dynamicTypeSize.isAccessibilitySize
+                    ? min(MotoMetrics.viewportHeight * 0.25, 185)
+                    : min(max(MotoMetrics.viewportHeight * 0.36, 200), 350))
             deviceStatusPill
         }
     }

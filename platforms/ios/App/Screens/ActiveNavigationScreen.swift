@@ -34,7 +34,7 @@ struct ActiveNavigationScreen: View {
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(true)
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItem(placement: .navigationBarTrailing) {
                 Button { present(.maps) } label: {
                     Image(systemName: "map")
                 }

@@ -18,7 +18,7 @@ struct DeviceSheet: View {
         }
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
-        .presentationBackground(Moto.canvas)
+        .motoSheetBackground(Moto.canvas)
     }
 }
 
