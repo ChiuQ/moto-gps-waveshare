@@ -258,12 +258,12 @@ private struct MapCityDownloadView: View {
     var body: some View {
         List {
             Section {
-                Map(initialPosition: .region(region)) {
-                    MapPolygon(coordinates: corners)
-                        .foregroundStyle(Moto.ink.opacity(0.08))
-                        .stroke(Moto.ink, lineWidth: 2)
-                }
-                .mapStyle(.standard(elevation: .flat, pointsOfInterest: .excludingAll))
+                MotoRegionPolygonMap(
+                    region: region,
+                    corners: corners,
+                    fill: Moto.inkUIColor.withAlphaComponent(0.08),
+                    stroke: Moto.inkUIColor
+                )
                 .frame(height: 260)
                 .listRowInsets(EdgeInsets())
                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -318,5 +318,66 @@ private func downloadStatus(_ store: SurroundingMapStore) -> some View {
         }
     } else if let message = store.downloadMessage {
         Section { Text(message).font(.subheadline).foregroundStyle(.secondary) }
+    }
+}
+
+/// iOS 16 没有 SwiftUI 的 `Map(initialPosition:)` / `MapPolygon` / `mapStyle`（17 起），
+/// 这里用 MKMapView 画出同样的「下载范围」方框。
+private struct MotoRegionPolygonMap: UIViewRepresentable {
+    let region: MKCoordinateRegion
+    let corners: [CLLocationCoordinate2D]
+    let fill: UIColor
+    let stroke: UIColor
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(fill: fill, stroke: stroke)
+    }
+
+    func makeUIView(context: Context) -> MKMapView {
+        let mapView = MKMapView(frame: .zero)
+        mapView.delegate = context.coordinator
+        mapView.mapType = .mutedStandard
+        mapView.pointOfInterestFilter = .excludingAll
+        mapView.showsCompass = false
+        mapView.showsScale = false
+        mapView.isScrollEnabled = false
+        mapView.isZoomEnabled = false
+        mapView.isRotateEnabled = false
+        mapView.isPitchEnabled = false
+        mapView.setRegion(region, animated: false)
+        mapView.addOverlay(Self.polygon(for: corners))
+        return mapView
+    }
+
+    func updateUIView(_ mapView: MKMapView, context: Context) {
+        mapView.removeOverlays(mapView.overlays)
+        mapView.addOverlay(Self.polygon(for: corners))
+        mapView.setRegion(region, animated: false)
+    }
+
+    private static func polygon(for corners: [CLLocationCoordinate2D]) -> MKPolygon {
+        var coordinates = corners
+        return MKPolygon(coordinates: &coordinates, count: coordinates.count)
+    }
+
+    final class Coordinator: NSObject, MKMapViewDelegate {
+        private let fill: UIColor
+        private let stroke: UIColor
+
+        init(fill: UIColor, stroke: UIColor) {
+            self.fill = fill
+            self.stroke = stroke
+        }
+
+        func mapView(_ mapView: MKMapView, rendererFor overlay: MKOverlay) -> MKOverlayRenderer {
+            guard let polygon = overlay as? MKPolygon else {
+                return MKOverlayRenderer(overlay: overlay)
+            }
+            let renderer = MKPolygonRenderer(polygon: polygon)
+            renderer.fillColor = fill
+            renderer.strokeColor = stroke
+            renderer.lineWidth = 2
+            return renderer
+        }
     }
 }

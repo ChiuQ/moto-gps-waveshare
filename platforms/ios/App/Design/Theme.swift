@@ -108,17 +108,26 @@ extension View {
         modifier(MotoCardBackground(radius: radius, fill: fill))
     }
 
-    /// Floating chrome over maps and the device stage. Liquid Glass where the
-    /// system provides it, a quiet material everywhere else.
+    /// Floating chrome over maps and the device stage. Liquid Glass only exists
+    /// in an iOS 26 SDK (Swift 6.2 toolchain); on Xcode 16 / iOS 16 baselines the
+    /// system material is used instead, which is also the documented fallback.
     @ViewBuilder
     func motoGlass<S: Shape>(in shape: S, interactive: Bool = false) -> some View {
+        #if compiler(>=6.2)
         if #available(iOS 26.0, *) {
             self.glassEffect(interactive ? .regular.interactive() : .regular, in: shape)
         } else {
-            self
-                .background(.ultraThinMaterial, in: shape)
-                .overlay { shape.stroke(Moto.hairline, lineWidth: 0.5) }
+            motoMaterialChrome(in: shape)
         }
+        #else
+        motoMaterialChrome(in: shape)
+        #endif
+    }
+
+    private func motoMaterialChrome<S: Shape>(in shape: S) -> some View {
+        self
+            .background(.ultraThinMaterial, in: shape)
+            .overlay { shape.stroke(Moto.hairline, lineWidth: 0.5) }
     }
 
     /// Full-screen paper/ink canvas behind custom screens and grouped lists.

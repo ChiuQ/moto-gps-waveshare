@@ -15,12 +15,9 @@ struct RouteOverviewMap: UIViewRepresentable {
     }
 
     func makeUIView(context: Context) -> MKMapView {
-        let mapView = MKMapView(frame: .zero)
+        let mapView = MotoTraitObservingMapView(frame: .zero)
         mapView.delegate = context.coordinator
-        mapView.registerForTraitChanges([
-            UITraitUserInterfaceStyle.self,
-            UITraitAccessibilityContrast.self
-        ]) { [weak coordinator = context.coordinator] (mapView: MKMapView, _: UITraitCollection) in
+        mapView.onTraitChange = { [weak coordinator = context.coordinator] mapView in
             coordinator?.refreshRouteAppearance(on: mapView)
         }
         mapView.mapType = .mutedStandard
@@ -163,6 +160,22 @@ struct RouteOverviewMap: UIViewRepresentable {
             view.subtitleVisibility = .hidden
             view.displayPriority = .required
             return view
+        }
+    }
+}
+
+/// iOS 16 没有 `registerForTraitChanges`（17 起），用 `traitCollectionDidChange` 观察
+/// 深色模式与增强对比度变化，行为与原来一致。
+private final class MotoTraitObservingMapView: MKMapView {
+    var onTraitChange: ((MKMapView) -> Void)?
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        guard let previousTraitCollection else { return }
+        let styleChanged = previousTraitCollection.userInterfaceStyle != traitCollection.userInterfaceStyle
+        let contrastChanged = previousTraitCollection.accessibilityContrast != traitCollection.accessibilityContrast
+        if styleChanged || contrastChanged {
+            onTraitChange?(self)
         }
     }
 }
