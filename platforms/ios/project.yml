@@ -105,6 +105,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: org.example.motogps.uitests
         SWIFT_VERSION: 5.0
+        IPHONEOS_DEPLOYMENT_TARGET: "16.4"
         TEST_TARGET_NAME: MotoGPS
         GENERATE_INFOPLIST_FILE: YES
 
