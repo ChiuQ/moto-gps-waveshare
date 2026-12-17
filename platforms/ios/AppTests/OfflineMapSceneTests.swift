@@ -142,7 +142,7 @@ final class OfflineMapSceneTests: XCTestCase {
 
     func testCapacitySelectionUsesVisualPriorityInsteadOfInputOrder() {
         let origin = OfflineMapPointE6(latitudeE6: 36_680_000, longitudeE6: 117_130_000)
-        let smallBuilding = [
+        let smallBuilding: [OfflineMapPointE6] = [
             point(origin, northM: 200, eastM: 200), point(origin, northM: 200, eastM: 205),
             point(origin, northM: 205, eastM: 205), point(origin, northM: 205, eastM: 200),
         ]
@@ -161,14 +161,16 @@ final class OfflineMapSceneTests: XCTestCase {
             roadClass: "primary",
             points: [point(origin, northM: 300, eastM: 0), point(origin, northM: 320, eastM: 0)]
         ))
-        var buildings = (0 ..< 16).map { index in
-            OfflineMapBuilding(
+        var buildings: [OfflineMapBuilding] = (0 ..< 16).map { (index: Int) -> OfflineMapBuilding in
+            let offsetM: Double = Double(index * 2)
+            let footprint: [OfflineMapPointE6] = smallBuilding.map { corner in
+                point(corner, northM: offsetM, eastM: offsetM)
+            }
+            return OfflineMapBuilding(
                 osmWayID: Int64(index),
                 name: nil,
                 buildingClass: "generic",
-                points: smallBuilding.map {
-                    point($0, northM: Double(index * 2), eastM: Double(index * 2))
-                }
+                points: footprint
             )
         }
         buildings.append(OfflineMapBuilding(
