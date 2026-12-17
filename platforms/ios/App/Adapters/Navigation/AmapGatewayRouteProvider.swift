@@ -31,6 +31,17 @@ final class AmapGatewayRouteProvider: NavigationRouteProviding, @unchecked Senda
     }
 
     func route(for request: RouteRequest) async throws -> RouteEnvelope {
+        if baseURL.isPlaceholderGateway {
+            return try await MapKitLocalRouter.shared.route(for: request)
+        }
+        do {
+            return try await gatewayRoute(for: request)
+        } catch {
+            return try await MapKitLocalRouter.shared.route(for: request)
+        }
+    }
+
+    private func gatewayRoute(for request: RouteRequest) async throws -> RouteEnvelope {
         let endpoint = baseURL.appending(path: "v1/routes")
         guard endpoint.scheme == "https" || endpoint.host == "127.0.0.1" || endpoint.host == "localhost" else {
             throw AmapGatewayError.invalidEndpoint
@@ -65,6 +76,17 @@ final class AmapGatewayRouteProvider: NavigationRouteProviding, @unchecked Senda
     /// result. A missing alternatives endpoint is therefore not allowed to
     /// make normal navigation unavailable during a staggered deployment.
     func routeOptions(for request: RouteRequest) async throws -> [RoutePlan] {
+        if baseURL.isPlaceholderGateway {
+            return try await MapKitLocalRouter.shared.routeOptions(for: request)
+        }
+        do {
+            return try await gatewayRouteOptions(for: request)
+        } catch {
+            return try await MapKitLocalRouter.shared.routeOptions(for: request)
+        }
+    }
+
+    private func gatewayRouteOptions(for request: RouteRequest) async throws -> [RoutePlan] {
         let endpoint = baseURL.appending(path: "v1/route-options")
         guard endpoint.scheme == "https" || endpoint.host == "127.0.0.1" || endpoint.host == "localhost" else {
             throw AmapGatewayError.invalidEndpoint

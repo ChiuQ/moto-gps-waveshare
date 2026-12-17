@@ -55,6 +55,17 @@ final class AmapGatewayPlaceProvider: @unchecked Sendable {
     }
 
     func search(keywords: String, near origin: WGS84Point? = nil) async throws -> [PlaceSearchResult] {
+        if baseURL.isPlaceholderGateway {
+            return try await MapKitLocalRouter.shared.searchPlaces(keywords: keywords, near: origin)
+        }
+        do {
+            return try await gatewaySearch(keywords: keywords, near: origin)
+        } catch {
+            return try await MapKitLocalRouter.shared.searchPlaces(keywords: keywords, near: origin)
+        }
+    }
+
+    private func gatewaySearch(keywords: String, near origin: WGS84Point? = nil) async throws -> [PlaceSearchResult] {
         let query = keywords.trimmingCharacters(in: .whitespacesAndNewlines)
         guard query.count >= 2 else { return [] }
 

@@ -203,7 +203,11 @@ final class AppModel: ObservableObject {
     }
 
     var isGatewayConfigured: Bool {
-        (try? GatewayConfiguration.normalizedURL(mapGatewayBaseURL.absoluteString)) != nil
+        // Local mode: place search and routing never block on a gateway. When a
+        // real gateway address is set it is still tried first, and the on-device
+        // MapKit router is the fallback.
+        if mapGatewayBaseURL.isPlaceholderGateway { return true }
+        return (try? GatewayConfiguration.normalizedURL(mapGatewayBaseURL.absoluteString)) != nil
     }
 
     func saveGatewayAddress(_ address: String) async throws {
