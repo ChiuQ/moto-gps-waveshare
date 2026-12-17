@@ -142,7 +142,7 @@ final class MapKitLocalRouter: @unchecked Sendable {
         request.source = MKMapItem(placemark: MKPlacemark(coordinate: origin))
         request.destination = MKMapItem(placemark: MKPlacemark(coordinate: destination))
         request.transportType = .automobile
-        request.calculatesAlternateRoutes = true
+        request.requestsAlternateRoutes = true
         let directions = MKDirections(request: request)
         return try await withCheckedThrowingContinuation {
             (continuation: CheckedContinuation<[MKRoute], Error>) in
