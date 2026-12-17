@@ -143,7 +143,7 @@ struct HomeScreen: View {
                 TextField(
                     "",
                     text: $model.destinationQuery,
-                    prompt: Text("要去哪里？").foregroundStyle(Moto.inkSecondary)
+                    prompt: Text("要去哪里？").foregroundColor(Moto.inkSecondary)
                 )
                 .font(.title3.weight(.medium))
                 .foregroundStyle(Moto.ink)
