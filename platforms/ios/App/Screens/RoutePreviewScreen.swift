@@ -153,8 +153,7 @@ struct RoutePreviewScreen: View {
             }
         } label: {
             VStack(spacing: 5) {
-                Image(systemName: mode.systemImage)
-                    .font(.system(size: 15, weight: .semibold))
+                MotoModeGlyph(mode: mode)
                 Text(mode.title)
                     .font(.caption.weight(.semibold))
             }
