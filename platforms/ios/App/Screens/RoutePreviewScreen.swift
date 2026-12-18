@@ -62,6 +62,8 @@ struct RoutePreviewScreen: View {
         VStack(alignment: .leading, spacing: 22) {
             destinationHeader(place)
 
+            travelModePicker
+
             if model.isPlanningRoutePreview {
                 planningState
             } else if model.hasRoutePreview {
@@ -79,7 +81,7 @@ struct RoutePreviewScreen: View {
                             }
                         }
                     }
-                    Text("高德驾车路线 · 预计时间会随路况变化")
+                    Text(model.travelMode.note)
                         .font(.footnote)
                         .foregroundStyle(Moto.inkSecondary)
                         .padding(.horizontal, 4)
@@ -129,6 +131,50 @@ struct RoutePreviewScreen: View {
             }
         }
         .accessibilityElement(children: .combine)
+    }
+
+    /// 出行方式：驾车 / 摩托 / 骑行 / 步行。切换即按新方式重算路线。
+    private var travelModePicker: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            MotoSectionHeader("出行方式")
+            HStack(spacing: 8) {
+                ForEach(MotoTravelMode.allCases) { mode in
+                    travelModeButton(mode)
+                }
+            }
+        }
+    }
+
+    private func travelModeButton(_ mode: MotoTravelMode) -> some View {
+        let isSelected = model.travelMode == mode
+        return Button {
+            withAnimation(reduceMotion ? nil : .motoSnappy(duration: 0.22)) {
+                model.selectTravelMode(mode)
+            }
+        } label: {
+            VStack(spacing: 5) {
+                Image(systemName: mode.systemImage)
+                    .font(.system(size: 15, weight: .semibold))
+                Text(mode.title)
+                    .font(.caption.weight(.semibold))
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 10)
+            .foregroundStyle(isSelected ? Moto.onInk : Moto.ink)
+            .background(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(isSelected ? AnyShapeStyle(Moto.ink) : AnyShapeStyle(Moto.surface))
+            )
+            .overlay {
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(isSelected ? Color.clear : Moto.hairline, lineWidth: 0.5)
+            }
+            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        }
+        .buttonStyle(MotoPressableStyle())
+        .accessibilityIdentifier("travel-mode-\(mode.rawValue)")
+        .accessibilityLabel(mode.title)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     private var planningState: some View {

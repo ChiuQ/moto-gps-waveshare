@@ -73,6 +73,11 @@ final class AppModel: ObservableObject {
     @Published private(set) var routePreviewOrigin: WGS84Point?
     @Published private(set) var isPlanningRoutePreview = false
     @Published private(set) var routePreviewFailure: String?
+    /// 当前选择的出行方式。设在路由层之上，路线预览与偏航重算都用它。
+    @Published private(set) var travelMode: MotoTravelMode = {
+        let raw = UserDefaults.standard.string(forKey: "MotoGPS.TravelMode.v1") ?? ""
+        return MotoTravelMode(rawValue: raw) ?? .driving
+    }()
 
     private let bluetooth = ESP32BLECentral()
     private let liveLocation = CoreLocationNavigationSource()
@@ -98,6 +103,7 @@ final class AppModel: ObservableObject {
         mapGatewayBaseURL = gatewayBaseURL
         surroundingMap = SurroundingMapStore(baseURL: gatewayBaseURL)
         recentPlaces = Self.loadRecentPlaces()
+        MotoTravelModeStore.shared.mode = travelMode
         synchronizeDisplaySettings()
         actionCamera.onUpdate = { [weak self] state in
             self?.bluetooth.sendActionCameraState(state)
@@ -478,10 +484,20 @@ final class AppModel: ObservableObject {
         navigationFailure = nil
     }
 
+    /// 切换出行方式：立即按新方式重新规划当前目的地。
+    func selectTravelMode(_ mode: MotoTravelMode) {
+        guard mode != travelMode else { return }
+        travelMode = mode
+        MotoTravelModeStore.shared.mode = mode
+        UserDefaults.standard.set(mode.rawValue, forKey: "MotoGPS.TravelMode.v1")
+        guard selectedPlace != nil, !isNavigationActive else { return }
+        planRoutePreview()
+    }
+
     func planRoutePreview() {
         guard !isNavigationActive, !isUpdatingGateway, selectedPlace != nil else { return }
         guard isGatewayConfigured else {
-            failRoutePreview("请先在网关设置中填写服务地址")
+            failRoutePreview("路线服务暂时不可用，请稍后重试")
             return
         }
         routePreviewGeneration &+= 1

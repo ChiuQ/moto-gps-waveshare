@@ -103,9 +103,11 @@ final class MapKitLocalRouter: @unchecked Sendable {
             latitude: request.destination.latitudeDeg,
             longitude: request.destination.longitudeDeg
         )
+        let mode = MotoTravelModeStore.shared.mode
         let routes = try await calculateRoutes(
             from: CLLocationCoordinate2D(latitude: origin.latitude, longitude: origin.longitude),
-            to: CLLocationCoordinate2D(latitude: destination.latitude, longitude: destination.longitude)
+            to: CLLocationCoordinate2D(latitude: destination.latitude, longitude: destination.longitude),
+            mode: mode
         )
         guard !routes.isEmpty else { throw MapKitLocalRouterError.noRoute }
 
@@ -124,7 +126,10 @@ final class MapKitLocalRouter: @unchecked Sendable {
                     provider: "mapkit",
                     generatedAtMs: generatedAt,
                     totalDistanceM: route.distance,
-                    totalDurationS: max(1, Int(route.expectedTravelTime)),
+                    totalDurationS: max(1, Int(mode.estimatedDuration(
+                        distanceM: route.distance,
+                        mapKitSeconds: route.expectedTravelTime
+                    ))),
                     polyline: polyline,
                     maneuvers: maneuvers,
                     traffic: []
@@ -136,12 +141,13 @@ final class MapKitLocalRouter: @unchecked Sendable {
 
     private func calculateRoutes(
         from origin: CLLocationCoordinate2D,
-        to destination: CLLocationCoordinate2D
+        to destination: CLLocationCoordinate2D,
+        mode: MotoTravelMode
     ) async throws -> [MKRoute] {
         let request = MKDirections.Request()
         request.source = MKMapItem(placemark: MKPlacemark(coordinate: origin))
         request.destination = MKMapItem(placemark: MKPlacemark(coordinate: destination))
-        request.transportType = .automobile
+        request.transportType = mode.mapKitTransport
         request.requestsAlternateRoutes = true
         let directions = MKDirections(request: request)
         return try await withCheckedThrowingContinuation {
