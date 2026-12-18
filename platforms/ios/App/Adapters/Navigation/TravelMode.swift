@@ -1,5 +1,6 @@
 import Foundation
 import MapKit
+import SwiftUI
 
 /// 圆屏导航可选的出行方式。
 ///
@@ -81,5 +82,68 @@ final class MotoTravelModeStore: @unchecked Sendable {
     var mode: MotoTravelMode {
         get { lock.withLock { stored } }
         set { lock.withLock { stored = newValue } }
+    }
+}
+
+/// 出行方式图标。iOS 16 的 SF Symbols 里还没有 motorcycle 字形（iOS 17 才有），
+/// 所以摩托车这一档用矢量路径手绘，保证在 16.6 上也有一个真正的摩托车轮廓，
+/// 而不是用「带闪电的汽车」凑数。
+struct MotoModeGlyph: View {
+    let mode: MotoTravelMode
+
+    var body: some View {
+        if mode == .motorcycle {
+            MotorcycleGlyph()
+                .stroke(style: StrokeStyle(lineWidth: 1.4, lineCap: .round, lineJoin: .round))
+                .frame(width: 20, height: 13)
+                .frame(height: 15)
+        } else {
+            Image(systemName: mode.systemImage)
+                .font(.system(size: 15, weight: .semibold))
+        }
+    }
+}
+
+/// 两轮摩托车轮廓：前后轮 + 车架 + 车把 + 坐垫，等比缩放填满绘制区域。
+struct MotorcycleGlyph: Shape {
+    func path(in rect: CGRect) -> Path {
+        let w = rect.width
+        let h = rect.height
+        func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            CGPoint(x: rect.minX + x / 24 * w, y: rect.minY + y / 16 * h)
+        }
+
+        var path = Path()
+        let wheelRadius = 3.1 / 24 * w
+        path.addEllipse(in: CGRect(x: point(4.2, 11.6).x - wheelRadius,
+                                   y: point(4.2, 11.6).y - wheelRadius,
+                                   width: wheelRadius * 2,
+                                   height: wheelRadius * 2))
+        path.addEllipse(in: CGRect(x: point(19.6, 11.6).x - wheelRadius,
+                                   y: point(19.6, 11.6).y - wheelRadius,
+                                   width: wheelRadius * 2,
+                                   height: wheelRadius * 2))
+
+        // 车架：后轮 -> 坐垫 -> 油箱 -> 前叉
+        path.move(to: point(4.2, 11.6))
+        path.addLine(to: point(8.0, 6.6))
+        path.addLine(to: point(12.6, 6.6))
+        path.addLine(to: point(15.4, 9.4))
+        path.addLine(to: point(19.6, 11.6))
+
+        // 前叉到车把
+        path.move(to: point(15.4, 9.4))
+        path.addLine(to: point(18.0, 4.4))
+        path.addLine(to: point(21.2, 3.6))
+
+        // 坐垫
+        path.move(to: point(7.6, 6.2))
+        path.addLine(to: point(12.8, 6.2))
+
+        // 排气与发动机块
+        path.move(to: point(9.4, 11.6))
+        path.addLine(to: point(9.4, 9.0))
+        path.addLine(to: point(12.0, 9.0))
+        return path
     }
 }
