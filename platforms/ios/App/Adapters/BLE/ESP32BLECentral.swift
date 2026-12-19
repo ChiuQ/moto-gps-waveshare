@@ -642,6 +642,7 @@ final class ESP32BLECentral: NSObject {
                 snapshot.supportsDisplayPageOrder = peerCapabilities & Self.displayPageOrderCapability != 0
                 snapshot.supportsActionCamera = peerCapabilities & MotoBLEProtocolCodec.actionCameraCapability != 0
                 snapshot.supportsWeather = peerCapabilities & MotoBLEProtocolCodec.weatherCapability != 0
+                snapshot.lastTransportError = nil
                 snapshot.connection = .connected(
                     name: peripheral?.name ?? "Glimpse"
                 )
