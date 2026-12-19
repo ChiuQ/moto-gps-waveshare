@@ -3,7 +3,7 @@ import Foundation
 import MotoNavigationCore
 
 enum RoundDisplayPage: Int, CaseIterable, Codable, Identifiable {
-    case speed = 1, compass, music, camera
+    case speed = 1, compass, music, camera, weather
 
     var id: Int { rawValue }
     var title: String {
@@ -12,6 +12,7 @@ enum RoundDisplayPage: Int, CaseIterable, Codable, Identifiable {
         case .compass: return "指南针"
         case .music: return "音乐"
         case .camera: return "运动相机"
+        case .weather: return "天气"
         }
     }
 }
@@ -21,7 +22,7 @@ struct RoundDisplayPages: Codable, Equatable {
     var hidden: Set<RoundDisplayPage> = []
 
     var packed: Int16 {
-        order.filter { $0 != .camera && !hidden.contains($0) }.enumerated().reduce(Int16(0)) {
+        order.filter { $0 != .camera && $0 != .weather && !hidden.contains($0) }.enumerated().reduce(Int16(0)) {
             $0 | (Int16($1.element.rawValue) << ($1.offset * 2))
         }
     }
@@ -112,6 +113,13 @@ final class AppModel: ObservableObject {
         surroundingMap.onScene = { [weak self] scene in
             self?.bluetooth.sendMapScene(scene)
         }
+
+        // Weather is fetched on the phone (Open-Meteo, no key) and projected
+        // as a compact v1 frame only when the device supports the page.
+        WeatherReporter.shared.onUpdate = { [weak self] weather, _ in
+            self?.bluetooth.sendWeather(weather)
+        }
+        WeatherReporter.shared.start()
 
         bluetooth.onSnapshotChange = { [weak self] snapshot in
             guard let self else { return }
