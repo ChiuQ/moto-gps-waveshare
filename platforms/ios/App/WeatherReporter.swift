@@ -93,8 +93,12 @@ final class WeatherReporter: NSObject, ObservableObject {
         }
 
         let place = await Self.placeName(for: location)
-        input.place = place
-        input.condition = Self.condition(for: input.icon)
+        // Protocol frame fields are u8-length-prefixed and capped at 48 UTF-8
+        // bytes. Chinese place names can exceed that (3 bytes per character),
+        // which used to make encodeWeather fail validation. Clamp to whole
+        // characters so the weather frame is always encodable.
+        input.place = Self.utf8Clamped(place, maxBytes: 48)
+        input.condition = Self.utf8Clamped(Self.condition(for: input.icon), maxBytes: 48)
 
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyy-MM-dd'T'HH:mm"
@@ -117,6 +121,20 @@ final class WeatherReporter: NSObject, ObservableObject {
         input.hours = hours
         let summary = "\(place) \(input.condition) \(input.temperatureC)°"
         return (input, summary)
+    }
+
+    /// Truncate a string to at most `maxBytes` UTF-8 bytes on a character
+    /// boundary, so CJK text never produces an oversized / invalid frame.
+    private static func utf8Clamped(_ value: String, maxBytes: Int) -> String {
+        var result = ""
+        var used = 0
+        for ch in value {
+            let count = String(ch).utf8.count
+            if used + count > maxBytes { break }
+            result.append(ch)
+            used += count
+        }
+        return result
     }
 
     private static func placeName(for location: CLLocation) async -> String {

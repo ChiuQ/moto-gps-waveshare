@@ -377,12 +377,17 @@ final class ESP32BLECentral: NSObject {
     private func flushPendingWeather() {
         guard protocolReady, snapshot.supportsWeather, let codec,
               let weather = pendingWeather, outboundFrames.count < 12 else { return }
+        // Weather is best-effort telemetry, not part of the transport
+        // lifecycle. A single weather payload that fails validation must never
+        // tear down an otherwise healthy link (that produced a reconnect loop).
+        // Drop the pending snapshot on failure so we don't retry the same bad
+        // frame forever; the next reporter update will supply a fresh one.
         do {
             try send(codec.encodeWeather(weather))
-            pendingWeather = nil
         } catch {
-            recoverFromTransportError(error.localizedDescription)
+            trace("weather frame dropped (non-fatal): \(error.localizedDescription)")
         }
+        pendingWeather = nil
     }
 
     private func startScan() {
