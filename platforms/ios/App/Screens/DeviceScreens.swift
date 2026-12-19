@@ -53,6 +53,14 @@ struct DeviceDetailView: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.bottom, 6)
                     connectionButton
+                    if let reason = model.device.lastTransportError {
+                        Text("最近连接错误：\(reason)")
+                            .font(.caption2)
+                            .foregroundStyle(Moto.inkSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.top, 4)
+                            .accessibilityIdentifier("last-transport-error")
+                    }
                 }
                 .padding(.vertical, 6)
             }

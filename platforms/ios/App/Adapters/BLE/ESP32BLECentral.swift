@@ -19,6 +19,9 @@ struct BLEDeviceSnapshot: Equatable {
     var supportsDisplayPageOrder = false
     var supportsActionCamera = false
     var supportsWeather = false
+    /// Last transport-level failure reason, kept for on-device diagnostics.
+    /// Unlike `connection`, this is not overwritten by the reconnect loop.
+    var lastTransportError: String?
 }
 
 enum BLECommandDisposition: UInt8 {
@@ -776,6 +779,8 @@ final class ESP32BLECentral: NSObject {
     private func recoverFromTransportError(_ message: String) {
         guard !transportTeardownInProgress else { return }
         trace("transport recovery: \(message)")
+        // Persist the reason so it stays visible across the reconnect loop.
+        snapshot.lastTransportError = message
         let failedPeripheral = peripheral
         central.stopScan()
         reconnectTask?.cancel()
