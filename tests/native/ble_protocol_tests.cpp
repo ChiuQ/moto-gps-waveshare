@@ -615,6 +615,14 @@ void test_display_settings_and_artwork() {
   CHECK(!encode_message(Message{DisplaySettings{0, 0}}).ok());
   CHECK(!encode_message(Message{DisplaySettings{20, 9}}).ok()); // duplicate
   CHECK(!encode_message(Message{DisplaySettings{20, 8}}).ok()); // missing first page
+  const DisplaySettings five_pages{
+      80, 1U | (2U << 3U) | (3U << 6U) | (4U << 9U) | (5U << 12U)};
+  const auto five_pages_encoded = encode_message(Message{five_pages});
+  CHECK(five_pages_encoded.ok());
+  CHECK(decode_message(MessageType::DisplaySettings,
+                       ByteView(five_pages_encoded.value)).value == Message{five_pages});
+  CHECK(!encode_message(Message{DisplaySettings{80, 1U | (3U << 6U)}}).ok()); // gap
+  CHECK(!encode_message(Message{DisplaySettings{80, 1U | (2U << 3U) | (6U << 6U)}}).ok()); // unknown page
   MediaArtwork cover{173, 32, Bytes(kArtworkMaxChunkRows * kArtworkRowBytes, 0x7c)};
   CHECK(decode_message(MessageType::MediaArtwork, ByteView(encode_message(Message{cover}).value)).value == Message{cover});
   cover.first_row = 33;
