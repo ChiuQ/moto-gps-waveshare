@@ -238,7 +238,7 @@ bool valid_coordinate_system(CoordinateSystem system) {
 }
 
 bool valid_display_page(DisplayPage page) {
-  return enum_at_most(page, DisplayPage::Camera);
+  return enum_at_most(page, DisplayPage::Weather);
 }
 
 bool valid_map_road_class(MapRoadClass road_class) {
@@ -523,6 +523,19 @@ Error validate(const ActionCameraState& value) {
   return Error::None;
 }
 
+Error validate(const WeatherSnapshot& value) {
+  if (value.icon > 24 ||       (value.humidity > 100 && value.humidity != 0xFFU) ||
+      value.hours.size() > kMaxWeatherHours ||
+      value.place.size() > kMaxWeatherPlaceBytes ||
+      value.condition.size() > kMaxWeatherConditionBytes) {
+    return Error::OutOfRange;
+  }
+  for (const auto& hour : value.hours) {
+    if (hour.hour > 23 || hour.icon > 24) return Error::OutOfRange;
+  }
+  return Error::None;
+}
+
 Error validate(const DeviceCommand& value) {
   if (!valid_command_kind(value.kind) || !valid_display_page(value.page)) {
     return Error::InvalidEnum;
@@ -672,6 +685,20 @@ BytesResult encode_payload(const T& value) {
     writer.u32(value.track_token);
     writer.u8(value.first_row);
     for (const auto byte : value.pixels) writer.u8(byte);
+  } else if constexpr (std::is_same_v<T, WeatherSnapshot>) {
+    writer.u16(static_cast<std::uint16_t>(value.temperature_c));
+    writer.u8(value.icon);
+    writer.u8(value.aqi);
+    writer.u8(value.humidity);
+    writer.u16(value.wind_kph);
+    writer.u8(static_cast<std::uint8_t>(value.hours.size()));
+    for (const auto& hour : value.hours) {
+      writer.u8(hour.hour);
+      writer.u8(static_cast<std::uint8_t>(hour.temperature_c));
+      writer.u8(hour.icon);
+    }
+    writer.string_u8(value.place);
+    writer.string_u8(value.condition);
   } else if constexpr (std::is_same_v<T, ActionCameraState>) {
     writer.u8(static_cast<std::uint8_t>(value.brand));
     writer.u8(static_cast<std::uint8_t>(value.state));
@@ -987,6 +1014,32 @@ MessageResult decode_media_artwork(ByteView payload) {
     if (reader.remaining() > kArtworkRowBytes * kArtworkMaxChunkRows)
       reader.fail(Error::OutOfRange);
     while (reader.ok() && reader.remaining()) value.pixels.push_back(reader.u8());
+  }
+  return decoded_result(std::move(value), reader);
+}
+
+MessageResult decode_weather(ByteView payload) {
+  Reader reader(payload);
+  WeatherSnapshot value;
+  if (begin_payload(reader)) {
+    value.temperature_c = static_cast<std::int16_t>(reader.u16());
+    value.icon = reader.u8();
+    value.aqi = reader.u8();
+    value.humidity = reader.u8();
+    value.wind_kph = reader.u16();
+    const std::uint8_t hour_count = reader.u8();
+    if (hour_count > kMaxWeatherHours) reader.fail(Error::TooManyItems);
+    while (reader.ok() && value.hours.size() < hour_count) {
+      WeatherHour hour;
+      hour.hour = reader.u8();
+      hour.temperature_c = static_cast<std::int8_t>(reader.u8());
+      hour.icon = reader.u8();
+      if (!reader.ok()) break;
+      value.hours.push_back(hour);
+    }
+    value.place = reader.string_u8(kMaxWeatherPlaceBytes);
+    value.condition = reader.string_u8(kMaxWeatherConditionBytes);
+    reader.require_end();
   }
   return decoded_result(std::move(value), reader);
 }
@@ -1610,6 +1663,8 @@ MessageType message_type(const Message& message) noexcept {
           return MessageType::DisplaySettings;
         } else if constexpr (std::is_same_v<T, MediaArtwork>) {
           return MessageType::MediaArtwork;
+        } else if constexpr (std::is_same_v<T, WeatherSnapshot>) {
+          return MessageType::Weather;
         } else {
           return MessageType::DeviceCommand;
         }
@@ -1638,6 +1693,7 @@ MessageResult decode_message(MessageType type, ByteView payload) {
     case MessageType::MapScene: return decode_map_scene(payload);
     case MessageType::DisplaySettings: return decode_display_settings(payload);
     case MessageType::MediaArtwork: return decode_media_artwork(payload);
+    case MessageType::Weather: return decode_weather(payload);
     case MessageType::ActionCameraState: return decode_action_camera_state(payload);
     case MessageType::DeviceCommand:
       return decode_device_command(payload);

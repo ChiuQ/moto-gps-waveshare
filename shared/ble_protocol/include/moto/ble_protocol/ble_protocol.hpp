@@ -55,6 +55,38 @@ constexpr std::size_t kMaxMapSceneRoads = 24;
 constexpr std::size_t kMaxMapSceneRoadPoints = 192;
 constexpr std::size_t kMaxMapSceneBuildings = 16;
 constexpr std::size_t kMaxMapSceneBuildingPoints = 128;
+constexpr std::size_t kMaxWeatherPlaceBytes = 48;
+constexpr std::size_t kMaxWeatherConditionBytes = 48;
+constexpr std::size_t kMaxWeatherHours = 5;
+
+struct WeatherHour {
+  std::uint8_t hour = 0;
+  std::int8_t temperature_c = 0;
+  std::uint8_t icon = 0;
+
+  bool operator==(const WeatherHour& rhs) const noexcept {
+    return hour == rhs.hour && temperature_c == rhs.temperature_c &&
+           icon == rhs.icon;
+  }
+};
+
+struct WeatherSnapshot {
+  std::int16_t temperature_c = 0;
+  std::uint8_t icon = 0;
+  std::uint8_t aqi = 0xFFU;
+  std::uint8_t humidity = 0xFFU;
+  std::uint16_t wind_kph = 0xFFFFU;
+  std::vector<WeatherHour> hours;
+  std::string place;
+  std::string condition;
+
+  bool operator==(const WeatherSnapshot& rhs) const noexcept {
+    return temperature_c == rhs.temperature_c && icon == rhs.icon &&
+           aqi == rhs.aqi && humidity == rhs.humidity &&
+           wind_kph == rhs.wind_kph && hours == rhs.hours &&
+           place == rhs.place && condition == rhs.condition;
+  }
+};
 
 struct ByteView {
   const std::uint8_t* data = nullptr;
@@ -120,6 +152,7 @@ enum class MessageType : std::uint8_t {
   ActionCameraState = 0x15,
   DisplaySettings = 0x16,
   MediaArtwork = 0x17,
+  Weather = 0x18,
   DeviceCommand = 0x20,
 };
 
@@ -283,6 +316,7 @@ enum Capability : std::uint32_t {
   CapabilityDisplaySettings = 1U << 11U,
   CapabilityMediaArtwork = 1U << 12U,
   CapabilityCameraPreRecording = 1U << 13U,
+  CapabilityWeather = 1U << 14U,
 };
 
 constexpr std::uint32_t kCapActionCamera = CapabilityActionCamera;
@@ -387,6 +421,7 @@ enum class DisplayPage : std::uint8_t {
   Compass = 2,
   Music = 3,
   Camera = 4,
+  Weather = 5,
 };
 
 enum NavigationFlag : std::uint16_t {
@@ -661,6 +696,7 @@ using Message = std::variant<ConnectionStatus,
                              ActionCameraState,
                              DisplaySettings,
                              MediaArtwork,
+                             WeatherSnapshot,
                              DeviceCommand>;
 
 using MessageResult = Result<Message>;
