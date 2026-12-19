@@ -60,6 +60,7 @@ typedef enum {
     MOTO_UI_PAGE_COMPASS,
     MOTO_UI_PAGE_MUSIC,
     MOTO_UI_PAGE_CAMERA,
+    MOTO_UI_PAGE_WEATHER,
     MOTO_UI_PAGE_COUNT,
 } moto_ui_page_t;
 
@@ -135,6 +136,8 @@ typedef void (*moto_page_change_callback_t)(moto_ui_page_t page,
                                              void *context);
 typedef void (*moto_demo_change_callback_t)(uint8_t enabled,
                                              void *context);
+/** Local brightness dial on the music page (1..100 percent). */
+typedef void (*moto_ui_brightness_callback_t)(uint8_t percent, void *context);
 
 typedef struct {
     int32_t latitude_e6;
@@ -186,7 +189,23 @@ typedef struct {
         building_footprints[MOTO_UI_BUILDING_FOOTPRINT_CAPACITY];
     const char *road_name;
     const char *next_road_name;
+    const char *instruction;
 } moto_ui_state_t;
+
+typedef struct {
+    int16_t temperature_c;
+    uint8_t icon;
+    uint8_t aqi;
+    uint8_t humidity;
+    uint16_t wind_kph;
+    uint8_t hour_count;
+    uint8_t hour[5];
+    int8_t hour_temperature_c[5];
+    uint8_t hour_icon[5];
+    const char *place;
+    const char *condition;
+    uint32_t updated_at_ms;
+} moto_ui_weather_t;
 
 void moto_nav_ui_create(void);
 void moto_nav_ui_set_battery(int percent, bool charging);
@@ -211,6 +230,10 @@ void moto_nav_ui_set_page_change_callback(
 void moto_nav_ui_set_music_state(const moto_music_state_t *state);
 void moto_nav_ui_set_music_page_enabled(uint8_t enabled);
 void moto_nav_ui_set_camera_state(const moto_camera_state_t *state);
+void moto_nav_ui_set_weather(const moto_ui_weather_t *weather);
+void moto_nav_ui_set_brightness_callback(moto_ui_brightness_callback_t callback,
+                                         void *context);
+void moto_nav_ui_set_brightness(uint8_t percent);
 void moto_nav_ui_set_camera_command_callback(moto_camera_command_callback_t callback,
                                              void *context);
 // Four three-bit page slots. Navigation is implicit and always first.

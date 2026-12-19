@@ -486,12 +486,19 @@ Error validate(const MapScene& value) {
 }
 
 Error validate(const DisplaySettings& value) {
+  // Five optional pages are encoded in 3-bit slots: speed, compass, music,
+  // camera and weather. Navigation is implicit and is never carried here.
   if (value.brightness_percent < 1 || value.brightness_percent > 100 ||
-      value.page_order > 0xfffU) return Error::OutOfRange;
+      value.page_order > 0x7fffU) return Error::OutOfRange;
   unsigned seen = 0;
-  for (unsigned order = value.page_order; order; order >>= 3U) {
-    const unsigned page = order & 7U;
-    if (page < 1 || page > 4 || (seen & (1U << page))) return Error::OutOfRange;
+  bool ended = false;
+  for (unsigned index = 0; index < 5U; ++index) {
+    const unsigned page = (value.page_order >> (index * 3U)) & 7U;
+    if (page == 0U) {
+      ended = true;
+      continue;
+    }
+    if (ended || page > 5 || (seen & (1U << page))) return Error::OutOfRange;
     seen |= 1U << page;
   }
   return Error::None;
