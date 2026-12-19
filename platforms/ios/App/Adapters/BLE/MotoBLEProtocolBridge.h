@@ -84,6 +84,23 @@ typedef NS_ENUM(uint8_t, MotoBLECameraRecordingState) {
 @property(nonatomic, copy) NSString *cameraName;
 @end
 
+@interface MotoBLEWeatherHourInput : NSObject
+@property(nonatomic) uint8_t hour;
+@property(nonatomic) int8_t temperatureC;
+@property(nonatomic) uint8_t icon;
+@end
+
+@interface MotoBLEWeatherInput : NSObject
+@property(nonatomic) int16_t temperatureC;
+@property(nonatomic) uint8_t icon;
+@property(nonatomic) uint8_t aqi;
+@property(nonatomic) uint8_t humidity;
+@property(nonatomic) uint16_t windKPH;
+@property(nonatomic, copy) NSArray<MotoBLEWeatherHourInput *> *hours;
+@property(nonatomic, copy) NSString *place;
+@property(nonatomic, copy) NSString *condition;
+@end
+
 @interface MotoBLEMapPointInput : NSObject
 @property(nonatomic) int32_t latitudeE6;
 @property(nonatomic) int32_t longitudeE6;
@@ -163,6 +180,7 @@ typedef NS_ENUM(uint8_t, MotoBLECameraRecordingState) {
 @property(class, nonatomic, readonly) uint32_t cameraPreRecordingCapability;
 @property(class, nonatomic, readonly) uint32_t actionCameraCapability;
 @property(class, nonatomic, readonly) uint32_t mediaArtworkCapability;
+@property(class, nonatomic, readonly) uint32_t weatherCapability;
 @property(class, nonatomic, readonly) uint8_t cameraStartRecordingCommand;
 @property(class, nonatomic, readonly) uint8_t cameraStopRecordingCommand;
 @property(class, nonatomic, readonly) uint8_t unknownCameraBatteryPercent;
@@ -219,6 +237,9 @@ typedef NS_ENUM(uint8_t, MotoBLECameraRecordingState) {
 
 - (nullable NSArray<NSData *> *)encodeMapScene:(MotoBLEMapSceneInput *)scene
                                           error:(NSError **)error;
+
+- (nullable NSArray<NSData *> *)encodeWeather:(MotoBLEWeatherInput *)weather
+                                        error:(NSError **)error;
 
 /// Test hook for checking the shared MapScene payload without duplicating its
 /// binary layout in Swift.

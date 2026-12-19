@@ -18,6 +18,7 @@ struct BLEDeviceSnapshot: Equatable {
     var supportsDisplaySettings = false
     var supportsDisplayPageOrder = false
     var supportsActionCamera = false
+    var supportsWeather = false
 }
 
 enum BLECommandDisposition: UInt8 {
@@ -260,6 +261,7 @@ final class ESP32BLECentral: NSObject {
     private var cameraStateSentAtMs: UInt64 = 0
     private var sentCameraState: ActionCameraDisplayState?
     private var pendingMapScene: OfflineMapSceneWindow?
+    private var pendingWeather: MotoBLEWeatherInput?
     private var mapSceneDelivery = BLEMapSceneDelivery()
     private var mapSceneFinalFrame: Data?
     private var shouldMaintainConnection = false
@@ -364,6 +366,23 @@ final class ESP32BLECentral: NSObject {
     func sendMapScene(_ scene: OfflineMapSceneWindow) {
         pendingMapScene = scene
         flushPendingMapScene()
+    }
+
+    /// Weather is low-frequency and retained while the link is not ready.
+    func sendWeather(_ weather: MotoBLEWeatherInput) {
+        pendingWeather = weather
+        flushPendingWeather()
+    }
+
+    private func flushPendingWeather() {
+        guard protocolReady, snapshot.supportsWeather, let codec,
+              let weather = pendingWeather, outboundFrames.count < 12 else { return }
+        do {
+            try send(codec.encodeWeather(weather))
+            pendingWeather = nil
+        } catch {
+            recoverFromTransportError(error.localizedDescription)
+        }
     }
 
     private func startScan() {
@@ -614,6 +633,7 @@ final class ESP32BLECentral: NSObject {
                 snapshot.supportsDisplaySettings = peerCapabilities & MotoBLEProtocolCodec.displaySettingsCapability != 0
                 snapshot.supportsDisplayPageOrder = peerCapabilities & Self.displayPageOrderCapability != 0
                 snapshot.supportsActionCamera = peerCapabilities & MotoBLEProtocolCodec.actionCameraCapability != 0
+                snapshot.supportsWeather = peerCapabilities & MotoBLEProtocolCodec.weatherCapability != 0
                 snapshot.connection = .connected(
                     name: peripheral?.name ?? "Glimpse"
                 )
@@ -627,6 +647,7 @@ final class ESP32BLECentral: NSObject {
                 flushPendingMediaState()
                 flushActionCameraState()
                 flushPendingMapScene()
+                flushPendingWeather()
             }
         } catch {
             recoverFromTransportError(error.localizedDescription)
@@ -737,6 +758,8 @@ final class ESP32BLECentral: NSObject {
         displaySettingsPending = true
         snapshot.supportsDisplayPageOrder = false
         snapshot.supportsActionCamera = false
+        snapshot.supportsWeather = false
+        pendingWeather = nil
         sentCameraState = nil
         snapshot.lastCommandID = nil
     }

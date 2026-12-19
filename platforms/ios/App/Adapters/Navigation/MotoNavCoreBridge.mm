@@ -67,6 +67,7 @@ NSString *DisplayPageName(moto::nav::DisplayPage page) {
     case moto::nav::DisplayPage::Compass: return @"compass";
     case moto::nav::DisplayPage::Music: return @"music";
     case moto::nav::DisplayPage::Camera: return @"camera";
+    case moto::nav::DisplayPage::Weather: return @"weather";
   }
 }
 
@@ -314,6 +315,7 @@ struct BridgeStorage {
   if ([pageName isEqualToString:@"compass"]) page = moto::nav::DisplayPage::Compass;
   if ([pageName isEqualToString:@"music"]) page = moto::nav::DisplayPage::Music;
   if ([pageName isEqualToString:@"camera"]) page = moto::nav::DisplayPage::Camera;
+  if ([pageName isEqualToString:@"weather"]) page = moto::nav::DisplayPage::Weather;
   return [self handle:moto::nav::DisplayPageSelected{page}];
 }
 

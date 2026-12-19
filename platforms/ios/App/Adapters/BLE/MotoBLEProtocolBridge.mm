@@ -61,6 +61,7 @@ moto::ble::DisplayPage DisplayPageFromName(NSString *name) {
   if ([name isEqualToString:@"compass"]) return moto::ble::DisplayPage::Compass;
   if ([name isEqualToString:@"music"]) return moto::ble::DisplayPage::Music;
   if ([name isEqualToString:@"camera"]) return moto::ble::DisplayPage::Camera;
+  if ([name isEqualToString:@"weather"]) return moto::ble::DisplayPage::Weather;
   return moto::ble::DisplayPage::Navigation;
 }
 
@@ -335,6 +336,33 @@ moto::ble::ConnectionStatus PhoneConnectionStatus(
 }
 @end
 
+@implementation MotoBLEWeatherHourInput
+- (instancetype)init {
+  self = [super init];
+  if (self) {
+    _hour = 0;
+    _temperatureC = 0;
+    _icon = 0;
+  }
+  return self;
+}
+@end
+
+@implementation MotoBLEWeatherInput
+- (instancetype)init {
+  self = [super init];
+  if (self) {
+    _hours = @[];
+    _place = @"";
+    _condition = @"";
+    _aqi = 0xFF;
+    _humidity = 0xFF;
+    _windKPH = 0xFFFF;
+  }
+  return self;
+}
+@end
+
 @implementation MotoBLEMapBuildingInput
 - (instancetype)init {
   self = [super init];
@@ -427,6 +455,10 @@ moto::ble::ConnectionStatus PhoneConnectionStatus(
 
 + (uint32_t)mediaArtworkCapability {
   return moto::ble::CapabilityMediaArtwork;
+}
+
++ (uint32_t)weatherCapability {
+  return moto::ble::CapabilityWeather;
 }
 
 + (uint32_t)displaySettingsCapability {
@@ -609,6 +641,28 @@ moto::ble::ConnectionStatus PhoneConnectionStatus(
   auto *storage = static_cast<CodecStorage *>(_storage);
   return EncodeMessage(storage,
                        moto::ble::Message{MapSceneFromInput(input)},
+                       moto::ble::AckRequested, error);
+}
+
+- (NSArray<NSData *> *)encodeWeather:(MotoBLEWeatherInput *)input
+                               error:(NSError **)error {
+  moto::ble::WeatherSnapshot weather;
+  weather.temperature_c = input.temperatureC;
+  weather.icon = input.icon;
+  weather.aqi = input.aqi;
+  weather.humidity = input.humidity;
+  weather.wind_kph = input.windKPH;
+  weather.place = input.place.UTF8String != nullptr ? input.place.UTF8String : "";
+  weather.condition = input.condition.UTF8String != nullptr ? input.condition.UTF8String : "";
+  for (MotoBLEWeatherHourInput *hour in input.hours) {
+    moto::ble::WeatherHour value;
+    value.hour = hour.hour;
+    value.temperature_c = hour.temperatureC;
+    value.icon = hour.icon;
+    weather.hours.push_back(value);
+  }
+  return EncodeMessage(static_cast<CodecStorage *>(_storage),
+                       moto::ble::Message{weather},
                        moto::ble::AckRequested, error);
 }
 
