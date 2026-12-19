@@ -145,6 +145,30 @@ struct DisplayPagesView: View {
             }
 
             Section {
+                HStack(spacing: 12) {
+                    MotoRowIcon(systemImage: "cloud.sun")
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("天气数据").foregroundStyle(Moto.ink)
+                        Text(WeatherReporter.shared.status)
+                            .font(.caption).foregroundStyle(Moto.inkSecondary)
+                    }
+                    Spacer()
+                    Button("刷新") {
+                        Task { await WeatherReporter.shared.refresh(force: true) }
+                    }
+                    .tint(Moto.positive)
+                }
+                Text("使用 Open-Meteo 免 Key 数据源；开启“天气”页后自动更新，定位仅用于本地天气查询。")
+                    .font(.caption2).foregroundStyle(Moto.inkTertiary)
+                if model.deviceReady && !model.device.supportsWeather {
+                    Text("当前圆屏固件不支持天气页，请更新固件。")
+                        .font(.caption2).foregroundStyle(Moto.inkSecondary)
+                }
+            } header: {
+                Text("天气")
+            }
+
+            Section {
                 HStack(spacing: 14) {
                     MotoRowIcon(systemImage: "location.north.fill")
                     Text("导航")
@@ -219,6 +243,7 @@ extension RoundDisplayPage {
         case .compass: return "safari"
         case .music: return "music.note"
         case .camera: return "video"
+        case .weather: return "cloud.sun"
         }
     }
 }
