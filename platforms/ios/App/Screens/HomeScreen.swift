@@ -196,7 +196,7 @@ struct HomeScreen: View {
 
     private var homeContent: some View {
         VStack(spacing: 28) {
-            if !model.isGatewayConfigured { gatewayCard }
+            if !model.hasSavedGateway { gatewayCard }
             shortcuts
             recentSection
         }

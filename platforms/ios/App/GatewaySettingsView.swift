@@ -123,7 +123,7 @@ struct GatewaySettingsForm: View {
                 .accessibilityIdentifier("gateway-save-button")
             }
         }
-        .onAppear { address = model.isGatewayConfigured ? model.mapGatewayBaseURL.absoluteString : "" }
+        .onAppear { address = model.hasSavedGateway ? model.mapGatewayBaseURL.absoluteString : "" }
         .onChange(of: address) { _ in
             checkTask?.cancel()
             isChecking = false

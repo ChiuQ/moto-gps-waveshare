@@ -90,7 +90,7 @@ extension AppModel {
     }
 
     var gatewayDisplayName: String {
-        isGatewayConfigured ? (mapGatewayBaseURL.host() ?? mapGatewayBaseURL.absoluteString) : "未设置"
+        hasSavedGateway ? (mapGatewayBaseURL.host() ?? mapGatewayBaseURL.absoluteString) : "未设置"
     }
 
     // MARK: Ride

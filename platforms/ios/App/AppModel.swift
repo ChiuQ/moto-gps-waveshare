@@ -226,6 +226,14 @@ final class AppModel: ObservableObject {
         return (try? GatewayConfiguration.normalizedURL(mapGatewayBaseURL.absoluteString)) != nil
     }
 
+    /// True only when the user has saved a real, non-placeholder HTTPS gateway.
+    /// Used for UI-only decisions (setup card, displayed gateway name) without
+    /// changing the offline navigation guards above.
+    var hasSavedGateway: Bool {
+        !mapGatewayBaseURL.isPlaceholderGateway &&
+            (try? GatewayConfiguration.normalizedURL(mapGatewayBaseURL.absoluteString)) != nil
+    }
+
     func saveGatewayAddress(_ address: String) async throws {
         guard !isNavigationActive, !isUpdatingGateway else {
             throw GatewaySettingsError.navigationActive

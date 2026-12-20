@@ -64,6 +64,12 @@ struct SettingsSheet: View {
                         settingsLabel("离线地图", systemImage: "arrow.down.to.line")
                     }
                     .accessibilityIdentifier("settings-maps")
+                    NavigationLink {
+                        GatewaySettingsForm(model: model)
+                    } label: {
+                        settingsLabel("导航网关", systemImage: "point.3.connected.trianglepath.dotted", value: model.gatewayDisplayName)
+                    }
+                    .accessibilityIdentifier("gateway-settings-button")
                 }
 
                 Section("隐私") {

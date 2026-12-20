@@ -120,7 +120,7 @@ final class DesignSnapshotTests: XCTestCase {
         XCTAssertTrue(app.buttons["settings-done"].waitForExistence(timeout: 5))
         settle(1.2)
         snapshot(app, "12-settings-dark")
-        XCTAssertFalse(app.buttons["gateway-settings-button"].exists)
+        XCTAssertTrue(app.buttons["gateway-settings-button"].exists)
     }
 
     func testSettingsLight() throws {
