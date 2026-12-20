@@ -343,6 +343,8 @@ moto::ble::ConnectionStatus PhoneConnectionStatus(
     _hour = 0;
     _temperatureC = 0;
     _icon = 0;
+    _precipitation10mm = moto::ble::kUnknownPrecipitation;
+    _precipitationProbability = moto::ble::kUnknownPrecipitationProbability;
   }
   return self;
 }
@@ -663,6 +665,21 @@ moto::ble::ConnectionStatus PhoneConnectionStatus(
   }
   return EncodeMessage(static_cast<CodecStorage *>(_storage),
                        moto::ble::Message{weather},
+                       moto::ble::AckRequested, error);
+}
+
+- (NSArray<NSData *> *)encodeWeatherPrecipitation:(NSArray<MotoBLEWeatherHourInput *> *)hours
+                                           error:(NSError **)error {
+  moto::ble::WeatherPrecipitation precipitation;
+  for (MotoBLEWeatherHourInput *hour in hours) {
+    moto::ble::WeatherPrecipitationHour value;
+    value.hour = hour.hour;
+    value.precipitation_10mm = hour.precipitation10mm;
+    value.probability = hour.precipitationProbability;
+    precipitation.hours.push_back(value);
+  }
+  return EncodeMessage(static_cast<CodecStorage *>(_storage),
+                       moto::ble::Message{precipitation},
                        moto::ble::AckRequested, error);
 }
 

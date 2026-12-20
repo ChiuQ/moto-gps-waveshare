@@ -88,6 +88,10 @@ typedef NS_ENUM(uint8_t, MotoBLECameraRecordingState) {
 @property(nonatomic) uint8_t hour;
 @property(nonatomic) int8_t temperatureC;
 @property(nonatomic) uint8_t icon;
+/// Rainfall in 0.1 mm steps; 0xFF means unknown.
+@property(nonatomic) uint8_t precipitation10mm;
+/// Chance of rain 0...100; 0xFF means unknown.
+@property(nonatomic) uint8_t precipitationProbability;
 @end
 
 @interface MotoBLEWeatherInput : NSObject
@@ -240,6 +244,10 @@ typedef NS_ENUM(uint8_t, MotoBLECameraRecordingState) {
 
 - (nullable NSArray<NSData *> *)encodeWeather:(MotoBLEWeatherInput *)weather
                                         error:(NSError **)error;
+/// Optional next-hours precipitation frame. Safe to send with older firmware:
+/// unknown message types are ignored, never disconnect the link.
+- (nullable NSArray<NSData *> *)encodeWeatherPrecipitation:(NSArray<MotoBLEWeatherHourInput *> *)hours
+                                                    error:(NSError **)error;
 
 /// Test hook for checking the shared MapScene payload without duplicating its
 /// binary layout in Swift.

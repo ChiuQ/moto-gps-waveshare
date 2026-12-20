@@ -390,6 +390,15 @@ final class ESP32BLECentral: NSObject {
         } catch {
             trace("weather frame dropped (non-fatal): \(error.localizedDescription)")
         }
+        // Precipitation is a separate optional message so the original weather
+        // frame stays byte-for-byte compatible with older firmware.
+        if !weather.hours.isEmpty {
+            do {
+                try send(codec.encodeWeatherPrecipitation(weather.hours))
+            } catch {
+                trace("precipitation frame dropped (non-fatal): \(error.localizedDescription)")
+            }
+        }
         pendingWeather = nil
     }
 

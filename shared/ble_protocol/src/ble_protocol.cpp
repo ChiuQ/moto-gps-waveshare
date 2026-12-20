@@ -543,6 +543,18 @@ Error validate(const WeatherSnapshot& value) {
   return Error::None;
 }
 
+Error validate(const WeatherPrecipitation& value) {
+  if (value.hours.size() > kMaxWeatherHours) return Error::TooManyItems;
+  for (const auto& hour : value.hours) {
+    if (hour.hour > 23 ||
+        (hour.probability > 100 &&
+         hour.probability != kUnknownPrecipitationProbability)) {
+      return Error::OutOfRange;
+    }
+  }
+  return Error::None;
+}
+
 Error validate(const DeviceCommand& value) {
   if (!valid_command_kind(value.kind) || !valid_display_page(value.page)) {
     return Error::InvalidEnum;
@@ -706,6 +718,13 @@ BytesResult encode_payload(const T& value) {
     }
     writer.string_u8(value.place);
     writer.string_u8(value.condition);
+  } else if constexpr (std::is_same_v<T, WeatherPrecipitation>) {
+    writer.u8(static_cast<std::uint8_t>(value.hours.size()));
+    for (const auto& hour : value.hours) {
+      writer.u8(hour.hour);
+      writer.u8(hour.precipitation_10mm);
+      writer.u8(hour.probability);
+    }
   } else if constexpr (std::is_same_v<T, ActionCameraState>) {
     writer.u8(static_cast<std::uint8_t>(value.brand));
     writer.u8(static_cast<std::uint8_t>(value.state));
@@ -1046,6 +1065,29 @@ MessageResult decode_weather(ByteView payload) {
     }
     value.place = reader.string_u8(kMaxWeatherPlaceBytes);
     value.condition = reader.string_u8(kMaxWeatherConditionBytes);
+    reader.require_end();
+  }
+  return decoded_result(std::move(value), reader);
+}
+
+MessageResult decode_weather_precipitation(ByteView payload) {
+  Reader reader(payload);
+  WeatherPrecipitation value;
+  if (begin_payload(reader)) {
+    const std::uint8_t hour_count = reader.u8();
+    if (hour_count > kMaxWeatherHours) reader.fail(Error::TooManyItems);
+    while (reader.ok() && value.hours.size() < hour_count) {
+      WeatherPrecipitationHour hour;
+      hour.hour = reader.u8();
+      hour.precipitation_10mm = reader.u8();
+      hour.probability = reader.u8();
+      if (hour.probability > 100 &&
+          hour.probability != kUnknownPrecipitationProbability) {
+        reader.fail(Error::OutOfRange);
+      }
+      if (!reader.ok()) break;
+      value.hours.push_back(hour);
+    }
     reader.require_end();
   }
   return decoded_result(std::move(value), reader);
@@ -1672,6 +1714,8 @@ MessageType message_type(const Message& message) noexcept {
           return MessageType::MediaArtwork;
         } else if constexpr (std::is_same_v<T, WeatherSnapshot>) {
           return MessageType::Weather;
+        } else if constexpr (std::is_same_v<T, WeatherPrecipitation>) {
+          return MessageType::WeatherPrecipitation;
         } else {
           return MessageType::DeviceCommand;
         }
@@ -1701,6 +1745,8 @@ MessageResult decode_message(MessageType type, ByteView payload) {
     case MessageType::DisplaySettings: return decode_display_settings(payload);
     case MessageType::MediaArtwork: return decode_media_artwork(payload);
     case MessageType::Weather: return decode_weather(payload);
+    case MessageType::WeatherPrecipitation:
+      return decode_weather_precipitation(payload);
     case MessageType::ActionCameraState: return decode_action_camera_state(payload);
     case MessageType::DeviceCommand:
       return decode_device_command(payload);

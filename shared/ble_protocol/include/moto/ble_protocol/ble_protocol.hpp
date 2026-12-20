@@ -88,6 +88,31 @@ struct WeatherSnapshot {
   }
 };
 
+// Optional next-hours precipitation feed. Kept in its own message so phones
+// and firmware that only understand the original Weather frame keep working.
+// 0xFF means "unknown" for both fields.
+constexpr std::uint8_t kUnknownPrecipitation = 0xFFU;
+constexpr std::uint8_t kUnknownPrecipitationProbability = 0xFFU;
+
+struct WeatherPrecipitationHour {
+  std::uint8_t hour = 0;
+  std::uint8_t precipitation_10mm = kUnknownPrecipitation;  // 0.1 mm steps
+  std::uint8_t probability = kUnknownPrecipitationProbability;
+
+  bool operator==(const WeatherPrecipitationHour& rhs) const noexcept {
+    return hour == rhs.hour && precipitation_10mm == rhs.precipitation_10mm &&
+           probability == rhs.probability;
+  }
+};
+
+struct WeatherPrecipitation {
+  std::vector<WeatherPrecipitationHour> hours;
+
+  bool operator==(const WeatherPrecipitation& rhs) const noexcept {
+    return hours == rhs.hours;
+  }
+};
+
 struct ByteView {
   const std::uint8_t* data = nullptr;
   std::size_t size = 0;
@@ -153,6 +178,7 @@ enum class MessageType : std::uint8_t {
   DisplaySettings = 0x16,
   MediaArtwork = 0x17,
   Weather = 0x18,
+  WeatherPrecipitation = 0x19,
   DeviceCommand = 0x20,
 };
 
@@ -697,6 +723,7 @@ using Message = std::variant<ConnectionStatus,
                              DisplaySettings,
                              MediaArtwork,
                              WeatherSnapshot,
+                             WeatherPrecipitation,
                              DeviceCommand>;
 
 using MessageResult = Result<Message>;

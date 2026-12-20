@@ -68,7 +68,7 @@ final class WeatherReporter: NSObject, ObservableObject {
     private func fetch(_ location: CLLocation) async throws -> (MotoBLEWeatherInput, String) {
         let lat = location.coordinate.latitude
         let lon = location.coordinate.longitude
-        let urlString = "https://api.open-meteo.com/v1/forecast?latitude=\(lat)&longitude=\(lon)&current=temperature_2m,weather_code,relative_humidity_2m,wind_speed_10m&hourly=temperature_2m,weather_code&forecast_days=2&timezone=auto"
+        let urlString = "https://api.open-meteo.com/v1/forecast?latitude=\(lat)&longitude=\(lon)&current=temperature_2m,weather_code,relative_humidity_2m,wind_speed_10m&hourly=temperature_2m,weather_code,precipitation_probability,precipitation&forecast_days=2&timezone=auto"
         guard let url = URL(string: urlString) else {
             throw URLError(.badURL)
         }
@@ -115,6 +115,16 @@ final class WeatherReporter: NSObject, ObservableObject {
                 hour.hour = UInt8(Calendar.current.component(.hour, from: date))
                 hour.temperatureC = Int8(temps[index].doubleValue.rounded())
                 hour.icon = Self.icon(for: codes[index].intValue)
+                if let probability = hourly["precipitation_probability"] as? [NSNumber],
+                   probability.indices.contains(index) {
+                    hour.precipitationProbability =
+                        UInt8(min(100, max(0, probability[index].intValue)))
+                }
+                if let amounts = hourly["precipitation"] as? [NSNumber],
+                   amounts.indices.contains(index) {
+                    let tenths = (amounts[index].doubleValue * 10).rounded()
+                    hour.precipitation10mm = UInt8(min(255, max(0, tenths)))
+                }
                 hours.append(hour)
             }
         }
