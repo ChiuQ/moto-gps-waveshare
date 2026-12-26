@@ -95,6 +95,9 @@ final class AppModel: ObservableObject {
     /// navigation map alive whenever a real navigation session is not running.
     private var isCruiseRunning = false
     private var lastCruiseFix: NavigationFix?
+    private var lastCruiseFixAt: Date?
+    private var cruiseFixStale = false
+    private var cruiseWatchdogTask: Task<Void, Never>?
     private var cruiseDisplayPageName = "navigation"
     private var weatherRefreshTask: Task<Void, Never>?
     private var lastAutomaticWeatherRefreshAt: Date?
@@ -673,23 +676,48 @@ final class AppModel: ObservableObject {
             isCruiseRunning = false
             lastCruiseFix = nil
         }
+        // Guard against a frozen speed on the handlebar speed page if Core
+        // Location pauses fixes (background throttling, GNSS dropout): after
+        // 4 seconds without a fix, publish a zero-speed cruise snapshot so
+        // neither the gauge nor the BLE heartbeat keeps repeating stale speed.
+        cruiseWatchdogTask?.cancel()
+        cruiseWatchdogTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(2))
+                guard let self, self.isCruiseRunning, !self.isNavigationActive else { return }
+                let last = self.lastCruiseFixAt ?? .distantPast
+                if Date().timeIntervalSince(last) > 4, !self.cruiseFixStale {
+                    self.cruiseFixStale = true
+                    self.emitCruiseSnapshot()
+                }
+            }
+        }
     }
 
     private func stopCruiseMode() {
         guard isCruiseRunning else { return }
         isCruiseRunning = false
+        cruiseWatchdogTask?.cancel()
+        cruiseWatchdogTask = nil
+        cruiseFixStale = false
         liveLocation.stop()
     }
 
     private func handleCruiseFix(_ fix: NavigationFix) {
         guard isCruiseRunning, !isNavigationActive else { return }
         lastCruiseFix = fix
+        lastCruiseFixAt = Date()
+        cruiseFixStale = false
         emitCruiseSnapshot()
 
         let hasFix = fix.horizontalAccuracyM >= 0 && fix.horizontalAccuracyM < 1_000
         guard hasFix else { return }
         // SurroundingMapStore and MapScene use GCJ-02; Core Location reports WGS-84.
         let gcj02 = ChinaCoordinateTransform.wgs84ToGCJ02(fix.coordinate)
+        surroundingMap.updateCruisePose(
+            latitudeDeg: gcj02.latitudeDeg,
+            longitudeDeg: gcj02.longitudeDeg
+        )
         surroundingMap.update(
             latitudeDeg: gcj02.latitudeDeg,
             longitudeDeg: gcj02.longitudeDeg,
@@ -699,8 +727,9 @@ final class AppModel: ObservableObject {
 
     private func emitCruiseSnapshot() {
         guard isCruiseRunning, !isNavigationActive else { return }
-        let fix = lastCruiseFix
-        let hasFix = fix.map { $0.horizontalAccuracyM >= 0 && $0.horizontalAccuracyM < 1_000 } ?? false
+        let fix = cruiseFixStale ? nil : lastCruiseFix
+        let hasFix = !cruiseFixStale &&
+            (fix.map { $0.horizontalAccuracyM >= 0 && $0.horizontalAccuracyM < 1_000 } ?? false)
         let speedMPS: Double
         let headingDeg: Double
         let horizontalAccuracyM: Double

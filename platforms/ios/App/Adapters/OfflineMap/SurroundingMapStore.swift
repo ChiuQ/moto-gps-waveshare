@@ -432,6 +432,9 @@ final class SurroundingMapStore: ObservableObject {
     private var lastBrowse: OfflineMapPointE6?
     private var ridingWindow: OfflineMapSceneWindow?
     private var lastOrigin: OfflineMapPointE6?
+    private var lastPoseOrigin: OfflineMapPointE6?
+    private var lastPoseAt: Date?
+    private var fullScenePending = false
     private var retryAfter: Date?
     private var activeDownloadID: String?
 
@@ -463,6 +466,30 @@ final class SurroundingMapStore: ObservableObject {
         routeAhead = Self.aheadPoint(on: routePoints, from: origin)
         if let browseFocus, Self.distance(origin, browseFocus) > 1300 { self.browseFocus = nil }
         load(around: origin)
+    }
+
+    /// Smooth rider-position updates for no-destination cruise mode.
+    /// The full MapScene window is only rebuilt every 100 m; sending a tiny
+    /// geometry-free scene with a fresh origin lets the round display keep the
+    /// existing roads/buildings while re-anchoring the rider marker smoothly.
+    func updateCruisePose(latitudeDeg: Double, longitudeDeg: Double) {
+        guard latitudeDeg.isFinite, longitudeDeg.isFinite,
+              (-85.0 ... 85.0).contains(latitudeDeg),
+              (-180.0 ... 180.0).contains(longitudeDeg),
+              !fullScenePending,
+              let ridingWindow, !ridingWindow.roads.isEmpty
+        else { return }
+        let origin = OfflineMapPointE6(latitudeE6: Int32((latitudeDeg * 1_000_000).rounded()),
+                                      longitudeE6: Int32((longitudeDeg * 1_000_000).rounded()))
+        if let lastPoseOrigin, Self.distance(lastPoseOrigin, origin) < 8 { return }
+        if let lastPoseAt, Date().timeIntervalSince(lastPoseAt) < 0.35 { return }
+        lastPoseOrigin = origin
+        lastPoseAt = Date()
+        revision &+= 1
+        if revision == 0 { revision = 1 }
+        onScene?(OfflineMapSceneWindow(revision: revision, origin: origin,
+                                       radiusM: ridingWindow.radiusM,
+                                       roads: [], buildings: []))
     }
 
     func setBrowseFocus(_ focus: OfflineMapPointE6?) {
@@ -528,6 +555,7 @@ final class SurroundingMapStore: ObservableObject {
             guard !tiles.isEmpty, tiles.allSatisfy(\.isValid) else { throw SurroundingMapError.invalidTile }
         } catch {
             statusText = "此位置暂时没有周边地图"
+            fullScenePending = false
             return
         }
         lastOrigin = origin
@@ -536,9 +564,11 @@ final class SurroundingMapStore: ObservableObject {
         retryAfter = nil
         generation &+= 1
         let current = generation
+        fullScenePending = true
         sceneTask?.cancel()
         sceneTask = Task { [weak self] in
             guard let self else { return }
+            defer { self.fullScenePending = false }
             var documents: [MapTileID: MapTileDocument] = [:]
             var needsRefresh: [MapTileID] = []
             for tile in tiles {
@@ -604,6 +634,9 @@ final class SurroundingMapStore: ObservableObject {
         sceneTask?.cancel()
         sceneTask = nil
         lastOrigin = nil
+        lastPoseOrigin = nil
+        lastPoseAt = nil
+        fullScenePending = false
         lastAhead = nil
         lastBrowse = nil
         ridingWindow = nil
