@@ -15,7 +15,6 @@ final class WeatherReporter: NSObject, ObservableObject {
 
     private let manager = CLLocationManager()
     private var locationContinuation: CheckedContinuation<CLLocation, Error>?
-    private var loopTask: Task<Void, Never>?
 
     override init() {
         super.init()
@@ -23,14 +22,16 @@ final class WeatherReporter: NSObject, ObservableObject {
         manager.desiredAccuracy = kCLLocationAccuracyHundredMeters
     }
 
-    /// Starts a slow refresh loop. Safe to call repeatedly.
+    /// Battery-friendly cadence used while the round display is connected.
+    /// Weather changes slowly; 30 minutes avoids repeated Core Location and
+    /// network wake-ups without leaving the gauge stale for long.
+    static let periodicRefreshInterval: TimeInterval = 30 * 60
+
+    /// Prepares location authorization only. Actual refresh scheduling is
+    /// owned by AppModel so it can pause whenever the round display disconnects.
     func start() {
-        guard loopTask == nil else { return }
-        loopTask = Task { [weak self] in
-            while !Task.isCancelled {
-                await self?.refresh()
-                try? await Task.sleep(for: .seconds(600))
-            }
+        if manager.authorizationStatus == .notDetermined {
+            manager.requestWhenInUseAuthorization()
         }
     }
 
@@ -45,6 +46,13 @@ final class WeatherReporter: NSObject, ObservableObject {
         } catch {
             status = "天气获取失败：\(error.localizedDescription)"
         }
+    }
+
+    /// Used for automatic refreshes (BLE connect / periodic timer).
+    /// Skips duplicate work when a manual refresh just completed.
+    func refreshIfNeeded(minimumAge: TimeInterval) async {
+        if let lastUpdate, Date().timeIntervalSince(lastUpdate) < minimumAge { return }
+        await refresh(force: true)
     }
 
     private func currentLocation() async throws -> CLLocation {

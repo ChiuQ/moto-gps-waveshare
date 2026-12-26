@@ -96,6 +96,8 @@ final class AppModel: ObservableObject {
     private var isCruiseRunning = false
     private var lastCruiseFix: NavigationFix?
     private var cruiseDisplayPageName = "navigation"
+    private var weatherRefreshTask: Task<Void, Never>?
+    private var lastAutomaticWeatherRefreshAt: Date?
     private var placeSearchTask: Task<Void, Never>?
     private var routePreviewTask: Task<Void, Never>?
     private var routePreviewRequestID: UInt32 = 1
@@ -128,10 +130,21 @@ final class AppModel: ObservableObject {
 
         bluetooth.onSnapshotChange = { [weak self] snapshot in
             guard let self else { return }
+            let wasConnected = self.isDeviceConnected
+            let nowConnected: Bool = {
+                if case .connected = snapshot.connection { return true }
+                return false
+            }()
             if case .connected = self.device.connection, self.device.connection != snapshot.connection {
                 self.surroundingMap.setBrowseFocus(nil)
             }
             self.device = snapshot
+            if nowConnected && !wasConnected {
+                self.scheduleWeatherAutoRefresh()
+            } else if !nowConnected && wasConnected {
+                self.weatherRefreshTask?.cancel()
+                self.weatherRefreshTask = nil
+            }
         }
         bluetooth.onDeviceCommand = { [weak self] command in
             guard let self else { return .failed }
@@ -264,11 +277,37 @@ final class AppModel: ObservableObject {
         try GatewayConfiguration.save(url.absoluteString)
     }
 
+    var isDeviceConnected: Bool {
+        if case .connected = device.connection { return true }
+        return false
+    }
+
     var deviceReady: Bool {
         if case .connected = device.connection {
             return device.negotiatedProtocol == "V1"
         }
         return false
+    }
+
+    /// Refresh weather once when the round display connects, then every 30
+    /// minutes while connected. The task is cancelled on disconnect so the
+    /// phone does not keep waking GPS/network for a screen that is not there.
+    private func scheduleWeatherAutoRefresh() {
+        weatherRefreshTask?.cancel()
+        weatherRefreshTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            // Wait briefly for the V1 session and weather capability handshake.
+            try? await Task.sleep(for: .seconds(2))
+            // Every fresh connection gets an immediate refresh, throttled only
+            // against a manual refresh from the last minute.
+            self.lastAutomaticWeatherRefreshAt = nil
+            while !Task.isCancelled, self.isDeviceConnected {
+                let interval = WeatherReporter.periodicRefreshInterval
+                await WeatherReporter.shared.refreshIfNeeded(minimumAge: 60)
+                self.lastAutomaticWeatherRefreshAt = Date()
+                try? await Task.sleep(for: .seconds(interval))
+            }
+        }
     }
 
     /// Navigation can start before BLE is ready. The central retains the newest
@@ -662,10 +701,22 @@ final class AppModel: ObservableObject {
         guard isCruiseRunning, !isNavigationActive else { return }
         let fix = lastCruiseFix
         let hasFix = fix.map { $0.horizontalAccuracyM >= 0 && $0.horizontalAccuracyM < 1_000 } ?? false
+        let speedMPS: Double
+        let headingDeg: Double
+        let horizontalAccuracyM: Double
+        if let fix, hasFix {
+            speedMPS = max(0, fix.speedMps ?? 0)
+            headingDeg = fix.courseDeg ?? .nan
+            horizontalAccuracyM = max(0, fix.horizontalAccuracyM)
+        } else {
+            speedMPS = 0
+            headingDeg = .nan
+            horizontalAccuracyM = 0
+        }
         bluetooth.sendCruiseSnapshot(
-            speedMPS: hasFix ? max(0, fix?.speedMps ?? 0) : 0,
-            headingDeg: hasFix ? (fix?.courseDeg ?? .nan) : .nan,
-            horizontalAccuracyM: fix?.horizontalAccuracyM ?? 0,
+            speedMPS: speedMPS,
+            headingDeg: headingDeg,
+            horizontalAccuracyM: horizontalAccuracyM,
             hasFix: hasFix,
             displayPageName: cruiseDisplayPageName
         )

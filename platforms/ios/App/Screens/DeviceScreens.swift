@@ -166,7 +166,7 @@ struct DisplayPagesView: View {
                     }
                     .tint(Moto.positive)
                 }
-                Text("使用 Open-Meteo 免 Key 数据源；开启“天气”页后自动更新，定位仅用于本地天气查询。")
+                Text("使用 Open-Meteo 免 Key 数据源；连接圆屏后自动更新，之后每 30 分钟低频刷新（断连时暂停以省电）。")
                     .font(.caption2).foregroundStyle(Moto.inkTertiary)
                 if model.deviceReady && !model.device.supportsWeather {
                     Text("当前圆屏固件不支持天气页，请更新固件。")
