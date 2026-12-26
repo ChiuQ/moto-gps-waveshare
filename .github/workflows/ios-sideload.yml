@@ -16,8 +16,14 @@ concurrency:
 
 jobs:
   ios:
-    runs-on: macos-14
+    name: build (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        runner: [macos-15, macos-14, macos-15-intel]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -28,15 +34,13 @@ jobs:
           command -v xcodegen || brew install xcodegen
           xcodebuild -version
           xcodegen generate --spec platforms/ios/project.yml
-      # Simulator UI tests are intentionally skipped: they took ~25 minutes
-      # and produced no impact on the unsigned IPA. This keeps the job short
-      # once a scarce macOS runner is acquired.
+      # Simulator UI tests skipped: ~25 min with no effect on the unsigned IPA.
       - name: Build unsigned IPA for re-signing
         run: scripts/ios/build_sideload_ipa.sh
       - name: Upload IPA and checksum
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: Glimpse-unsigned-IPA
+          name: Glimpse-unsigned-IPA-${{ matrix.runner }}
           path: |
             build/sideload/*.ipa
             build/sideload/SHA256SUMS.txt
