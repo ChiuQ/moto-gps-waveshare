@@ -29,6 +29,7 @@ enum class NavState : std::uint8_t {
   Navigating,
   Rerouting,
   Arrived,
+  Cruise,
 };
 
 enum class NetworkState : std::uint8_t {

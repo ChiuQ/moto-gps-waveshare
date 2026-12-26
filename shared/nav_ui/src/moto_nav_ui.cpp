@@ -12,6 +12,7 @@
 #include "src/misc/cache/instance/lv_image_cache.h"
 
 LV_FONT_DECLARE(moto_font_nav_16);
+LV_FONT_DECLARE(moto_font_nav_18);
 
 namespace {
 
@@ -92,6 +93,34 @@ struct Ui {
     bool explicit_page_order = false;
 
     lv_obj_t *battery = nullptr;
+    lv_obj_t *battery_arc = nullptr;
+    int battery_percent = -1;
+    bool battery_charging = false;
+    // One rounded guidance card keeps the arrow, distance, road and
+    // instruction on the same surface, clear of the route stroke.
+    lv_obj_t *nav_info_panel = nullptr;
+    lv_obj_t *nav_road_name = nullptr;
+    lv_obj_t *nav_instruction = nullptr;
+    lv_obj_t *nav_speed_badge = nullptr;
+    lv_obj_t *nav_speed_value = nullptr;
+    lv_obj_t *music_bright_knob = nullptr;
+    lv_obj_t *music_bright_rays = nullptr;
+    lv_obj_t *music_sun = nullptr;
+    lv_obj_t *music_bright_value = nullptr;
+    bool brightness_dial_dragging = false;
+    float brightness_dial_last_angle = 0;
+    float brightness_dial_accum = 80;
+    moto_ui_brightness_callback_t brightness_callback = nullptr;
+    void *brightness_context = nullptr;
+    std::uint8_t brightness_percent = 80;
+    lv_obj_t *weather_icon = nullptr;
+    lv_obj_t *weather_temp = nullptr;
+    lv_obj_t *weather_condition = nullptr;
+    lv_obj_t *weather_place = nullptr;
+    lv_obj_t *weather_detail = nullptr;
+    lv_obj_t *weather_hour[5]{};
+    moto_ui_weather_t weather{};
+    bool weather_valid = false;
     lv_obj_t *charge_value = nullptr;
     lv_obj_t *charge_status = nullptr;
     lv_obj_t *charge_icon = nullptr;
@@ -190,9 +219,12 @@ struct Ui {
     bool lifecycle_success_active = false;
     bool navigation_has_guidance = false;
     bool navigation_route_request_in_flight = false;
+    bool cruise_active = false;
 
     lv_obj_t *speed_arc = nullptr;
     lv_obj_t *speed_value = nullptr;
+    lv_obj_t *cruise_dist_value = nullptr;
+    lv_obj_t *cruise_avg_value = nullptr;
     lv_obj_t *speed_ticks[kSpeedTickCount]{};
     lv_point_precise_t speed_tick_points[kSpeedTickCount][2]{};
 
@@ -342,7 +374,7 @@ int visible_pages(moto_ui_page_t (&pages)[MOTO_UI_PAGE_COUNT]) {
     int count = 1;
     unsigned seen = 0U;
     const unsigned bits = ui.explicit_page_order ? 3U : 2U;
-    for(unsigned i = 0; i < (ui.explicit_page_order ? 4U : 3U); ++i) {
+    for(unsigned i = 0; i < (ui.explicit_page_order ? 5U : 3U); ++i) {
         const auto page = static_cast<moto_ui_page_t>((ui.page_order >> (bits * i)) & ((1U << bits) - 1U));
         if(page == MOTO_UI_PAGE_NAVIGATION) break;
         if(page >= MOTO_UI_PAGE_COUNT || (seen & (1U << page)) != 0U ||
@@ -398,15 +430,13 @@ void show_page(moto_ui_page_t page, bool reveal_on_same_page = false) {
     if(page < MOTO_UI_PAGE_NAVIGATION || page >= MOTO_UI_PAGE_COUNT) return;
     if(!page_visible(page)) page = MOTO_UI_PAGE_NAVIGATION;
     const bool changed = page != ui.page;
+    if(!changed && !reveal_on_same_page) return;
     ui.page = page;
     if(changed) {
         ui.map_owns_touch = false;
         ui.tap_pending = false;
-        if(ui.battery) {
-            const bool battery_at_top = page == MOTO_UI_PAGE_MUSIC || page == MOTO_UI_PAGE_CAMERA;
-            lv_obj_align(ui.battery, battery_at_top ? LV_ALIGN_TOP_MID : LV_ALIGN_BOTTOM_MID,
-                         0, battery_at_top ? px(12) : px(-28));
-        }
+        // The charge arc and its readout are screen-level children: one slot
+        // at the top rim on every page, in every connection state.
     }
     for(int i = 0; i < MOTO_UI_PAGE_COUNT; ++i) {
         if(i == static_cast<int>(page)) {
@@ -431,7 +461,10 @@ void step_page(bool next, lv_indev_t *indev) {
         if(ui.page_callback) ui.page_callback(requested, ui.page_callback_context);
     }
     reveal_page_dots();
-    if(lv_indev_get_state(indev) == LV_INDEV_STATE_PRESSED) lv_indev_wait_release(indev);
+    // Never call lv_indev_wait_release() from inside an input callback: it
+    // blocks LVGL's timer/render loop while the finger is still down, which
+    // looks like a frozen page. ui.page_swiped remains set until the next
+    // PRESSED, so the same gesture still cannot click a button on the new page.
 }
 
 void page_touch_event(lv_event_t *event) {
@@ -439,6 +472,8 @@ void page_touch_event(lv_event_t *event) {
     if(target != lv_event_get_current_target_obj(event)) return;
     auto *indev = lv_indev_active();
     if(!indev) return;
+    // Rotating the brightness ring must never be read as a page swipe.
+    if(ui.music_bright_knob && target == ui.music_bright_knob) return;
     const auto code = lv_event_get_code(event);
     lv_point_t point;
     lv_indev_get_point(indev, &point);
@@ -454,8 +489,8 @@ void page_touch_event(lv_event_t *event) {
         const int dy = point.y - ui.page_swipe_start.y;
         // Real controllers can repeat the same coordinate between new samples.
         // Count total displacement rather than consecutive high-velocity samples.
-        if(code != LV_EVENT_PRESS_LOST && std::abs(dx) >= px(50) &&
-           std::abs(dx) * 10 >= std::abs(dy) * 14) {
+        if(code != LV_EVENT_PRESS_LOST && std::abs(dx) >= px(42) &&
+           std::abs(dx) * 10 >= std::abs(dy) * 12) {
             ui.page_swiped = true;
             ui.page_swipe_active = false;
             step_page(dx < 0, indev);
@@ -822,8 +857,8 @@ void map_touch_event(lv_event_t *event) {
         // Defer a horizontal drag briefly so a glove swipe can commit the page
         // without first shifting the map. The lower HUD also accepts slow swipes.
         const bool horizontal = ax > ay * 1.4F;
-        const bool page_swipe = horizontal && ax >= px(50) &&
-                                (elapsed <= 300 || ui.touch_start.y >= px(280));
+        const bool page_swipe = horizontal && ax >= px(42) &&
+                                (elapsed <= 500 || ui.touch_start.y >= px(260));
         if(page_swipe) {
             ui.map_owns_touch = ui.tap_pending = false;
             step_page(dx < 0, indev);
@@ -921,6 +956,24 @@ void update_follow_camera() {
 }
 
 void route_motion_tick(lv_timer_t *) {
+    if(ui.page != MOTO_UI_PAGE_NAVIGATION) {
+        // Hidden navigation page: no interpolation and no full-map
+        // invalidate. Keep coordinates at the newest target so the route
+        // is current the instant the page is shown again.
+        for(std::uint8_t i = 0; i < ui.nav_route_point_count; ++i) {
+            ui.nav_route_x[i] = ui.nav_route_target_x[i];
+            ui.nav_route_y[i] = ui.nav_route_target_y[i];
+        }
+        for(std::uint8_t i = 0; i < ui.nav_road_point_count; ++i) {
+            ui.nav_road_x[i] = ui.nav_road_target_x[i];
+            ui.nav_road_y[i] = ui.nav_road_target_y[i];
+        }
+        for(std::uint8_t i = 0; i < ui.nav_building_point_count; ++i) {
+            ui.nav_building_x[i] = ui.nav_building_target_x[i];
+            ui.nav_building_y[i] = ui.nav_building_target_y[i];
+        }
+        return;
+    }
     update_follow_camera();
     if(ui.nav_route_target_count < 2 || ui.nav_route_point_count < 2) return;
     // 0.39 at 25 ms has approximately the same smoothing time constant as
@@ -1132,7 +1185,12 @@ void update_route_geometry(const moto_ui_state_t *state) {
         ui.nav_route_generation = state->route_generation;
         lv_obj_add_flag(ui.nav_route_shadow, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(ui.nav_route, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_add_flag(ui.nav_marker, LV_OBJ_FLAG_HIDDEN);
+        // In cruise mode there is no route polyline, but the rider marker
+        // still anchors the live MapScene roads to the rider's position.
+        if(ui.cruise_active)
+            lv_obj_remove_flag(ui.nav_marker, LV_OBJ_FLAG_HIDDEN);
+        else
+            lv_obj_add_flag(ui.nav_marker, LV_OBJ_FLAG_HIDDEN);
         return;
     }
 
@@ -1166,7 +1224,7 @@ void update_route_geometry(const moto_ui_state_t *state) {
 
 lv_point_precise_t arrow_base(const lv_point_precise_t& previous,
                               const lv_point_precise_t& tip,
-                              double head_length = px(24.0)) {
+                              double head_length = px(17.0)) {
     const double dx = static_cast<double>(tip.x - previous.x);
     const double dy = static_cast<double>(tip.y - previous.y);
     const double length = std::max(1.0, std::hypot(dx, dy));
@@ -1187,7 +1245,7 @@ void draw_arrowhead(lv_layer_t *layer, const lv_area_t& area,
     const double ux = dx / length;
     const double uy = dy / length;
     const auto base = arrow_base(previous, tip);
-    const double wing = px(18.0);
+    const double wing = px(13.0);
 
     lv_draw_triangle_dsc_t triangle;
     lv_draw_triangle_dsc_init(&triangle);
@@ -1213,76 +1271,81 @@ void draw_maneuver_icon(lv_event_t *event) {
     lv_area_t area;
     lv_obj_get_coords(object, &area);
     lv_layer_t *layer = lv_event_get_layer(event);
+    // Arrow glyph is drawn from fixed design coords; scale them so the
+    // maneuver mark fits the compact guidance card.
+    auto apx = [](double v) -> lv_value_precise_t {
+        return static_cast<lv_value_precise_t>(px(v) * 0.64);
+    };
 
     lv_point_precise_t points[8]{};
     int count = 0;
     switch(ui.nav_maneuver_type) {
         case MOTO_MANEUVER_RIGHT:
-            points[0] = {px(34), px(102)};
-            points[1] = {px(34), px(63)};
-            points[2] = {px(55), px(42)};
-            points[3] = {px(105), px(42)};
+            points[0] = {apx(34), apx(102)};
+            points[1] = {apx(34), apx(63)};
+            points[2] = {apx(55), apx(42)};
+            points[3] = {apx(105), apx(42)};
             count = 4;
             break;
         case MOTO_MANEUVER_LEFT:
-            points[0] = {px(82), px(102)};
-            points[1] = {px(82), px(63)};
-            points[2] = {px(61), px(42)};
-            points[3] = {px(11), px(42)};
+            points[0] = {apx(82), apx(102)};
+            points[1] = {apx(82), apx(63)};
+            points[2] = {apx(61), apx(42)};
+            points[3] = {apx(11), apx(42)};
             count = 4;
             break;
         case MOTO_MANEUVER_SLIGHT_RIGHT:
-            points[0] = {px(36), px(102)};
-            points[1] = {px(36), px(72)};
-            points[2] = {px(96), px(12)};
+            points[0] = {apx(36), apx(102)};
+            points[1] = {apx(36), apx(72)};
+            points[2] = {apx(96), apx(12)};
             count = 3;
             break;
         case MOTO_MANEUVER_SLIGHT_LEFT:
-            points[0] = {px(80), px(102)};
-            points[1] = {px(80), px(72)};
-            points[2] = {px(20), px(12)};
+            points[0] = {apx(80), apx(102)};
+            points[1] = {apx(80), apx(72)};
+            points[2] = {apx(20), apx(12)};
             count = 3;
             break;
         case MOTO_MANEUVER_UTURN:
-            points[0] = {px(88), px(102)};
-            points[1] = {px(88), px(50)};
-            points[2] = {px(82), px(33)};
-            points[3] = {px(69), px(23)};
-            points[4] = {px(51), px(20)};
-            points[5] = {px(34), px(27)};
-            points[6] = {px(25), px(43)};
-            points[7] = {px(25), px(84)};
+            points[0] = {apx(88), apx(102)};
+            points[1] = {apx(88), apx(50)};
+            points[2] = {apx(82), apx(33)};
+            points[3] = {apx(69), apx(23)};
+            points[4] = {apx(51), apx(20)};
+            points[5] = {apx(34), apx(27)};
+            points[6] = {apx(25), apx(43)};
+            points[7] = {apx(25), apx(84)};
             count = 8;
             break;
         case MOTO_MANEUVER_ROUNDABOUT: {
             lv_draw_line_dsc_t stem;
             lv_draw_line_dsc_init(&stem);
             stem.color = kWhite;
-            stem.width = px(11);
+            stem.width = apx(11);
             stem.round_start = 1;
             stem.round_end = 1;
-            stem.p1 = {static_cast<lv_value_precise_t>(area.x1 + px(58)),
-                       static_cast<lv_value_precise_t>(area.y1 + px(101))};
-            stem.p2 = {static_cast<lv_value_precise_t>(area.x1 + px(58)),
-                       static_cast<lv_value_precise_t>(area.y1 + px(79))};
+            stem.p1 = {static_cast<lv_value_precise_t>(area.x1 + apx(58)),
+                       static_cast<lv_value_precise_t>(area.y1 + apx(101))};
+            stem.p2 = {static_cast<lv_value_precise_t>(area.x1 + apx(58)),
+                       static_cast<lv_value_precise_t>(area.y1 + apx(79))};
             lv_draw_line(layer, &stem);
 
             lv_draw_arc_dsc_t circle;
             lv_draw_arc_dsc_init(&circle);
             circle.color = kWhite;
-            circle.width = px(11);
+            circle.width = apx(11);
             circle.rounded = 1;
             circle.center = {
-                static_cast<int32_t>(area.x1 + px(58)),
-                static_cast<int32_t>(area.y1 + px(53)),
+                static_cast<int32_t>(area.x1 + apx(58)),
+                static_cast<int32_t>(area.y1 + apx(53)),
             };
-            circle.radius = px(27);
+            circle.radius = apx(27);
             circle.start_angle = 86;
             circle.end_angle = 326;
             lv_draw_arc(layer, &circle);
 
-            const lv_point_precise_t previous = {px(69), px(24)};
-            const lv_point_precise_t tip = {px(86), px(36)};
+            const lv_point_precise_t previous = {apx(69), apx(24)};
+            const lv_point_precise_t tip = {apx(86), apx(36)};
             draw_arrowhead(layer, area, previous, tip);
             return;
         }
@@ -1290,13 +1353,13 @@ void draw_maneuver_icon(lv_event_t *event) {
             lv_draw_line_dsc_t pole;
             lv_draw_line_dsc_init(&pole);
             pole.color = kWhite;
-            pole.width = px(11);
+            pole.width = apx(11);
             pole.round_start = 1;
             pole.round_end = 1;
-            pole.p1 = {static_cast<lv_value_precise_t>(area.x1 + px(42)),
-                       static_cast<lv_value_precise_t>(area.y1 + px(101))};
-            pole.p2 = {static_cast<lv_value_precise_t>(area.x1 + px(42)),
-                       static_cast<lv_value_precise_t>(area.y1 + px(17))};
+            pole.p1 = {static_cast<lv_value_precise_t>(area.x1 + apx(42)),
+                       static_cast<lv_value_precise_t>(area.y1 + apx(101))};
+            pole.p2 = {static_cast<lv_value_precise_t>(area.x1 + apx(42)),
+                       static_cast<lv_value_precise_t>(area.y1 + apx(17))};
             lv_draw_line(layer, &pole);
 
             lv_draw_triangle_dsc_t flag;
@@ -1304,24 +1367,24 @@ void draw_maneuver_icon(lv_event_t *event) {
             flag.color = kWhite;
             flag.opa = LV_OPA_COVER;
             flag.p[0] = {
-                static_cast<lv_value_precise_t>(area.x1 + px(46)),
-                static_cast<lv_value_precise_t>(area.y1 + px(20)),
+                static_cast<lv_value_precise_t>(area.x1 + apx(46)),
+                static_cast<lv_value_precise_t>(area.y1 + apx(20)),
             };
             flag.p[1] = {
-                static_cast<lv_value_precise_t>(area.x1 + px(102)),
-                static_cast<lv_value_precise_t>(area.y1 + px(39)),
+                static_cast<lv_value_precise_t>(area.x1 + apx(102)),
+                static_cast<lv_value_precise_t>(area.y1 + apx(39)),
             };
             flag.p[2] = {
-                static_cast<lv_value_precise_t>(area.x1 + px(46)),
-                static_cast<lv_value_precise_t>(area.y1 + px(58)),
+                static_cast<lv_value_precise_t>(area.x1 + apx(46)),
+                static_cast<lv_value_precise_t>(area.y1 + apx(58)),
             };
             lv_draw_triangle(layer, &flag);
             return;
         }
         case MOTO_MANEUVER_STRAIGHT:
         default:
-            points[0] = {px(58), px(103)};
-            points[1] = {px(58), px(10)};
+            points[0] = {apx(58), apx(103)};
+            points[1] = {apx(58), apx(10)};
             count = 2;
             break;
     }
@@ -1339,7 +1402,7 @@ void draw_maneuver_icon(lv_event_t *event) {
     lv_draw_line_dsc_t line;
     lv_draw_line_dsc_init(&line);
     line.color = kWhite;
-    line.width = px(12);
+    line.width = apx(12);
     line.round_start = 1;
     line.round_end = 1;
     line.points = absolute;
@@ -1643,7 +1706,7 @@ LifecycleVisual desired_lifecycle_visual() {
     if(ui.lifecycle_success_active) {
         return LifecycleVisual::Connected;
     }
-    if(ui.navigation_has_guidance) {
+    if(ui.cruise_active || ui.navigation_has_guidance) {
         return LifecycleVisual::Hidden;
     }
     if(ui.navigation_route_request_in_flight) {
@@ -1681,6 +1744,8 @@ void set_navigation_guidance_visible(bool visible) {
         ui.nav_distance,
         ui.nav_unit,
         ui.nav_progress,
+        ui.nav_info_panel,
+        ui.nav_speed_badge,
     };
     for(lv_obj_t *object : objects) {
         if(visible) {
@@ -1700,6 +1765,11 @@ void update_nav_status(const moto_ui_state_t *state) {
         lv_obj_set_style_text_color(ui.nav_status, kWhite, 0);
         return;
     }
+    if(state->mode == MOTO_UI_CRUISE) {
+        lv_label_set_text(ui.nav_status, "CRUISE");
+        lv_obj_set_style_text_color(ui.nav_status, kIce, 0);
+        return;
+    }
     if(state->mode != MOTO_UI_ARRIVED && state->route_point_count < 2) {
         // Empty navigation states are rendered by the full lifecycle surface,
         // never by a tiny diagnostic caption floating in a black screen.
@@ -1711,6 +1781,7 @@ void update_nav_status(const moto_ui_state_t *state) {
         case MOTO_UI_REROUTING: text = "REROUTING"; color = kAmber; break;
         case MOTO_UI_OFFLINE: text = "ROUTE CACHED"; color = kQuiet; break;
         case MOTO_UI_ARRIVED: text = "ARRIVED"; color = kGreen; break;
+        case MOTO_UI_CRUISE: text = "CRUISE"; color = kIce; break;
         case MOTO_UI_NAVIGATING:
             if(state->online == 0) text = "NO HOTSPOT";
             break;
@@ -1720,6 +1791,8 @@ void update_nav_status(const moto_ui_state_t *state) {
 }
 
 void update_navigation(const moto_ui_state_t *state) {
+    const bool cruise = state->mode == MOTO_UI_CRUISE;
+    ui.cruise_active = cruise;
     ui.follow_target = moto::ui::follow_view(*state);
     ui.moving_fix = state->moving_fix;
     update_building_geometry(state);
@@ -1727,16 +1800,42 @@ void update_navigation(const moto_ui_state_t *state) {
     update_route_geometry(state);
     update_maneuver(state->maneuver);
     update_nav_status(state);
+    if(ui.nav_speed_value) {
+        char speed[8];
+        std::snprintf(speed, sizeof(speed), "%u",
+                      static_cast<unsigned>(state->speed_kph));
+        if(std::strcmp(lv_label_get_text(ui.nav_speed_value), speed))
+            lv_label_set_text(ui.nav_speed_value, speed);
+    }
 
     // Never suggest "go straight for 0 m" while there is no route. Waiting is
     // a connection state, not actionable navigation guidance.
-    const bool has_guidance = ui.demo_active ||
-                              state->mode == MOTO_UI_ARRIVED ||
-                              state->route_point_count >= 2;
+    const bool has_guidance = !cruise &&
+                              (ui.demo_active ||
+                               state->mode == MOTO_UI_ARRIVED ||
+                               state->route_point_count >= 2);
     ui.navigation_has_guidance = has_guidance;
     ui.navigation_route_request_in_flight =
         state->route_request_in_flight != 0;
     set_navigation_guidance_visible(has_guidance);
+    if(cruise) {
+        // Cruise mode shows the real MapScene roads/buildings, the vehicle
+        // marker and a compact live-speed badge, but no route or turn card.
+        lv_obj_remove_flag(ui.nav_speed_badge, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(ui.nav_progress, LV_OBJ_FLAG_HIDDEN);
+        if(state->speed_limit_kph > 0) {
+            char limit[8];
+            std::snprintf(limit, sizeof(limit), "%u",
+                          static_cast<unsigned>(state->speed_limit_kph));
+            lv_label_set_text(ui.nav_limit_value, limit);
+            lv_obj_remove_flag(ui.nav_limit, LV_OBJ_FLAG_HIDDEN);
+        } else {
+            lv_obj_add_flag(ui.nav_limit, LV_OBJ_FLAG_HIDDEN);
+        }
+        refresh_lifecycle();
+        return;
+    }
+    lv_obj_remove_flag(ui.nav_progress, LV_OBJ_FLAG_HIDDEN);
     refresh_lifecycle();
     if(!has_guidance) return;
 
@@ -1753,11 +1852,18 @@ void update_navigation(const moto_ui_state_t *state) {
     if(state->mode == MOTO_UI_ARRIVED) std::snprintf(value, sizeof(value), "0");
     lv_label_set_text(ui.nav_distance, value);
     lv_label_set_text(ui.nav_unit, unit);
-    // This number is never the total trip distance. Its physical attachment to
-    // the maneuver glyph makes that meaning clear without an explanatory label.
-    lv_obj_align(ui.nav_distance, LV_ALIGN_TOP_LEFT, px(151), px(244));
-    lv_obj_align_to(ui.nav_unit, ui.nav_distance, LV_ALIGN_OUT_RIGHT_BOTTOM,
-                    px(6), px(-7));
+    // Text belongs to the guidance card, never to the map surface. The
+    // maneuver glyph, distance, road and instruction share one rounded frame.
+    const char *road = (state->road_name && state->road_name[0])
+                           ? state->road_name : "---";
+    const char *instruction = (state->instruction && state->instruction[0])
+                                  ? state->instruction
+                                  : (state->next_road_name && state->next_road_name[0]
+                                         ? state->next_road_name : "");
+    if(ui.nav_road_name && std::strcmp(lv_label_get_text(ui.nav_road_name), road))
+        lv_label_set_text(ui.nav_road_name, road);
+    if(ui.nav_instruction && std::strcmp(lv_label_get_text(ui.nav_instruction), instruction))
+        lv_label_set_text(ui.nav_instruction, instruction);
 
     lv_arc_set_value(ui.nav_progress,
                      std::min<int>(100, state->route_progress_percent));
@@ -1776,15 +1882,40 @@ void update_navigation(const moto_ui_state_t *state) {
 }
 
 void update_speedometer(const moto_ui_state_t *state) {
-    char value[8];
-    std::snprintf(value, sizeof(value), "%u",
-                  static_cast<unsigned>(state->speed_kph));
-    lv_label_set_text(ui.speed_value, value);
+    // One decimal place, integer-formatted to stay locale-independent on the
+    // device. Fall back to whole-km/h state for callers that only set speed_kph.
+    const unsigned deci_kph = state->speed_deci_kph
+                                  ? static_cast<unsigned>(state->speed_deci_kph)
+                                  : static_cast<unsigned>(state->speed_kph) * 10U;
+    char value[12];
+    std::snprintf(value, sizeof(value), "%u.%u", deci_kph / 10U, deci_kph % 10U);
+    if(std::strcmp(lv_label_get_text(ui.speed_value), value))
+        lv_label_set_text(ui.speed_value, value);
     lv_obj_align(ui.speed_value, LV_ALIGN_CENTER, 0, px(-10));
     lv_arc_set_value(ui.speed_arc, std::min<int>(160, state->speed_kph));
     for(int i = 0; i < kSpeedTickCount; ++i) {
         const bool active = state->speed_kph >= static_cast<unsigned>(i * 10);
         lv_obj_set_style_line_color(ui.speed_ticks[i], active ? kWhite : kGraphite, 0);
+    }
+    if(ui.cruise_dist_value) {
+        const unsigned dist_deci = static_cast<unsigned>(state->drive_distance_deci_km);
+        char dist[24];
+        std::snprintf(dist, sizeof(dist), "DIST %u.%u km",
+                      dist_deci / 10U, dist_deci % 10U);
+        if(std::strcmp(lv_label_get_text(ui.cruise_dist_value), dist))
+            lv_label_set_text(ui.cruise_dist_value, dist);
+    }
+    if(ui.cruise_avg_value) {
+        char avg[24];
+        if(state->has_cruise_avg) {
+            const unsigned avg_deci = state->cruise_avg_deci_kph;
+            std::snprintf(avg, sizeof(avg), "AVG %u.%u km/h",
+                          avg_deci / 10U, avg_deci % 10U);
+        } else {
+            std::snprintf(avg, sizeof(avg), "AVG --.- km/h");
+        }
+        if(std::strcmp(lv_label_get_text(ui.cruise_avg_value), avg))
+            lv_label_set_text(ui.cruise_avg_value, avg);
     }
 }
 
@@ -1794,6 +1925,12 @@ void update_compass(const moto_ui_state_t *state) {
                   static_cast<unsigned>(state->heading_deg));
     lv_label_set_text(ui.compass_heading, heading);
     lv_label_set_text(ui.compass_cardinal, cardinal_name(state->heading_deg));
+    {
+        const double hdg = std::fmod(state->heading_deg, 360.0);
+        const bool on_axis = std::fabs(std::fmod(hdg + 45.0, 90.0) - 45.0) < 8.0;
+        lv_obj_set_style_text_color(ui.compass_heading, on_axis ? kAmber : kWhite, 0);
+        lv_obj_set_style_text_color(ui.compass_cardinal, on_axis ? kAmber : kWhite, 0);
+    }
     char speed[20];
     std::snprintf(speed, sizeof(speed), "%u km/h",
                   static_cast<unsigned>(state->speed_kph));
@@ -1824,7 +1961,11 @@ void update_compass(const moto_ui_state_t *state) {
         const int y = static_cast<int>(px(180.0) - std::cos(angle) * px(112.0));
         lv_label_set_text(ui.compass_letters[i], letters[i]);
         lv_obj_set_pos(ui.compass_letters[i], x - px(14), y - px(10));
-        lv_obj_set_style_text_color(ui.compass_letters[i], i == 0 ? kAmber : kQuiet, 0);
+        {
+            const double diff = std::fabs(std::fmod(state->heading_deg - bearings[i] + 540.0, 360.0) - 180.0);
+            const bool aligned = diff <= 22.0;
+            lv_obj_set_style_text_color(ui.compass_letters[i], aligned ? kAmber : kWhite, 0);
+        }
     }
 }
 
@@ -1951,11 +2092,42 @@ void create_page_dots() {
     reveal_page_dots();
 }
 
+// Backdrop holder for the navigation page. The decorative concentric dial
+// rings, radial ticks and fixed street grid were removed: only real MapScene
+// roads and buildings streamed from the phone are rendered on the map.
+lv_obj_t *make_map_backdrop(lv_obj_t *parent) {
+    lv_obj_t *holder = lv_obj_create(parent);
+    lv_obj_remove_style_all(holder);
+    lv_obj_set_size(holder, MOTO_UI_CANVAS_WIDTH, MOTO_UI_CANVAS_HEIGHT);
+    lv_obj_remove_flag(holder, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_remove_flag(holder, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(holder, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    return holder;
+}
+
+lv_obj_t *make_info_card(lv_obj_t *parent, int width, int height) {
+    lv_obj_t *card = lv_obj_create(parent);
+    lv_obj_remove_style_all(card);
+    lv_obj_set_size(card, width, height);
+    lv_obj_set_style_radius(card, px(14), 0);
+    lv_obj_set_style_bg_color(card, kBlack, 0);
+    lv_obj_set_style_bg_opa(card, static_cast<lv_opa_t>(150), 0);
+    lv_obj_set_style_border_width(card, px(1), 0);
+    lv_obj_set_style_border_color(card, kSoft, 0);
+    lv_obj_set_style_border_opa(card, static_cast<lv_opa_t>(90), 0);
+    lv_obj_set_style_pad_all(card, 0, 0);
+    lv_obj_remove_flag(card, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_remove_flag(card, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(card, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    return card;
+}
+
 void create_navigation_page() {
     lv_obj_t *page = ui.pages[MOTO_UI_PAGE_NAVIGATION];
     ui.nav_map = make_layer(page);
     lv_obj_add_flag(ui.nav_map, LV_OBJ_FLAG_GESTURE_BUBBLE);
     install_map_touch(ui.nav_map);
+    make_map_backdrop(ui.nav_map);
 
     // Draw the real footprints as a quiet fill and outline below streets
     // and route guidance. No extra geometry is sent over BLE.
@@ -2010,29 +2182,43 @@ void create_navigation_page() {
                         LV_EVENT_DRAW_MAIN_END, nullptr);
 
     ui.nav_status = make_label(page, &lv_font_montserrat_16, kAmber, "");
-    lv_obj_set_width(ui.nav_status, px(220));
-    lv_obj_set_style_text_align(ui.nav_status, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_align(ui.nav_status, LV_ALIGN_TOP_MID, 0, px(16));
+    lv_obj_set_width(ui.nav_status, px(170));
+    lv_obj_set_style_text_align(ui.nav_status, LV_TEXT_ALIGN_LEFT, 0);
+    lv_obj_align(ui.nav_status, LV_ALIGN_TOP_LEFT, px(14), px(20));
 
-    // Navigation instructions sit directly over the edge-to-edge map. Only
-    // the icon, glyphs and progress stroke cover underlying map pixels.
-    ui.nav_maneuver = lv_obj_create(page);
+    // Guidance card sits below the map centre, horizontally centred. The frame
+    // is trimmed around the same content: a slightly smaller arrow leaves room
+    // for the full distance / road / instruction text inside a narrower card.
+    ui.nav_info_panel = make_info_card(page, px(158), px(104));
+    lv_obj_align(ui.nav_info_panel, LV_ALIGN_BOTTOM_MID, 0, px(-40));
+
+    ui.nav_maneuver = lv_obj_create(ui.nav_info_panel);
     lv_obj_remove_style_all(ui.nav_maneuver);
-    lv_obj_set_size(ui.nav_maneuver, px(116), px(108));
-    lv_obj_set_pos(ui.nav_maneuver, px(29), px(220));
+    lv_obj_set_size(ui.nav_maneuver, px(74), px(80));
+    lv_obj_set_pos(ui.nav_maneuver, px(2), px(2));
     lv_obj_clear_flag(ui.nav_maneuver, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(ui.nav_maneuver, draw_maneuver_icon,
                         LV_EVENT_DRAW_MAIN_END, nullptr);
 
-    ui.nav_distance = make_label(page, &lv_font_montserrat_48, kWhite, "300");
-    ui.nav_unit = make_label(page, &lv_font_montserrat_20, kQuiet, "m");
+    ui.nav_distance = make_label(ui.nav_info_panel, &lv_font_montserrat_40, kWhite, "300");
+    lv_obj_align(ui.nav_distance, LV_ALIGN_TOP_LEFT, px(78), px(4));
+    ui.nav_unit = make_label(ui.nav_info_panel, &lv_font_montserrat_20, kSoft, "m");
+    lv_obj_align_to(ui.nav_unit, ui.nav_distance, LV_ALIGN_OUT_RIGHT_BOTTOM, px(1), px(-4));
+    ui.nav_road_name = make_label(ui.nav_info_panel, &moto_font_nav_18, kWhite, "---");
+    lv_obj_set_width(ui.nav_road_name, px(74));
+    lv_label_set_long_mode(ui.nav_road_name, LV_LABEL_LONG_DOT);
+    lv_obj_align(ui.nav_road_name, LV_ALIGN_TOP_LEFT, px(78), px(44));
+    ui.nav_instruction = make_label(ui.nav_info_panel, &moto_font_nav_18, kSoft, "");
+    lv_obj_set_width(ui.nav_instruction, px(74));
+    lv_label_set_long_mode(ui.nav_instruction, LV_LABEL_LONG_DOT);
+    lv_obj_align(ui.nav_instruction, LV_ALIGN_TOP_LEFT, px(78), px(64));
 
     ui.nav_limit = lv_obj_create(page);
     lv_obj_set_size(ui.nav_limit, px(61), px(61));
     // Keep the optional demo/SDK-provided value inside the circular safe area.
     // Real AMap Web-Service snapshots use zero and remain hidden because that
     // API does not return a road speed limit.
-    lv_obj_set_pos(ui.nav_limit, px(248), px(238));
+    lv_obj_set_pos(ui.nav_limit, px(14), px(48));
     lv_obj_set_style_radius(ui.nav_limit, LV_RADIUS_CIRCLE, 0);
     lv_obj_set_style_bg_color(ui.nav_limit, kWhite, 0);
     lv_obj_set_style_bg_opa(ui.nav_limit, LV_OPA_COVER, 0);
@@ -2042,6 +2228,25 @@ void create_navigation_page() {
     lv_obj_clear_flag(ui.nav_limit, LV_OBJ_FLAG_CLICKABLE);
     ui.nav_limit_value = make_label(ui.nav_limit, &lv_font_montserrat_28, kBlack, "70");
     lv_obj_center(ui.nav_limit_value);
+
+    // Compact live-speed readout. Placed in the empty upper-right corner so
+    // it never covers the guidance card, speed-limit sign, status caption or
+    // the bottom page dots. Same neutral palette as the rest of the dial.
+    ui.nav_speed_badge = lv_obj_create(page);
+    lv_obj_remove_style_all(ui.nav_speed_badge);
+    lv_obj_set_size(ui.nav_speed_badge, px(60), px(60));
+    lv_obj_set_pos(ui.nav_speed_badge, px(248), px(66));
+    lv_obj_set_style_radius(ui.nav_speed_badge, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(ui.nav_speed_badge, kBlack, 0);
+    lv_obj_set_style_bg_opa(ui.nav_speed_badge, LV_OPA_70, 0);
+    lv_obj_set_style_border_color(ui.nav_speed_badge, kSoft, 0);
+    lv_obj_set_style_border_width(ui.nav_speed_badge, px(2), 0);
+    lv_obj_set_style_pad_all(ui.nav_speed_badge, 0, 0);
+    lv_obj_clear_flag(ui.nav_speed_badge, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_flag(ui.nav_speed_badge, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    ui.nav_speed_value = make_label(ui.nav_speed_badge,
+                                    &lv_font_montserrat_28, kWhite, "--");
+    lv_obj_center(ui.nav_speed_value);
 
     ui.nav_progress = lv_arc_create(page);
     lv_obj_set_size(ui.nav_progress, px(316), px(316));
@@ -2136,14 +2341,22 @@ void create_speed_page() {
         lv_obj_set_style_line_width(ui.speed_ticks[i], px(i % 2 == 0 ? 3 : 2), 0);
         lv_obj_set_style_line_color(ui.speed_ticks[i], kGraphite, 0);
     }
-    ui.speed_value = make_label(page, &lv_font_montserrat_48, kWhite, "72");
+    ui.speed_value = make_label(page, &lv_font_montserrat_48, kWhite, "0.0");
     lv_obj_align(ui.speed_value, LV_ALIGN_CENTER, 0, px(-10));
     lv_obj_t *unit = make_label(page, &lv_font_montserrat_20, kQuiet, "km/h");
     lv_obj_set_style_text_letter_space(unit, px(2), 0);
     lv_obj_align(unit, LV_ALIGN_CENTER, 0, px(45));
-    lv_obj_t *caption = make_label(page, &lv_font_montserrat_16, kQuiet, "LIVE SPEED");
-    lv_obj_set_style_text_letter_space(caption, px(2), 0);
-    lv_obj_align(caption, LV_ALIGN_BOTTOM_MID, 0, px(-49));
+    // Power-cycle trip distance directly above the average speed. Both use the
+    // same font, colour and letter spacing and sit in the open gap at the bottom
+    // of the speed arc so neither line touches the ticks or the "km/h" unit.
+    ui.cruise_dist_value = make_label(page, &lv_font_montserrat_16, kQuiet, "DIST 0.0 km");
+    lv_obj_set_style_text_letter_space(ui.cruise_dist_value, px(2), 0);
+    lv_obj_align(ui.cruise_dist_value, LV_ALIGN_CENTER, 0, px(94));
+    // Replaces the former "LIVE SPEED" caption with the cruising average
+    // speed; same font/colour/placement so the original visual language holds.
+    ui.cruise_avg_value = make_label(page, &lv_font_montserrat_16, kQuiet, "AVG --.- km/h");
+    lv_obj_set_style_text_letter_space(ui.cruise_avg_value, px(2), 0);
+    lv_obj_align(ui.cruise_avg_value, LV_ALIGN_BOTTOM_MID, 0, px(-49));
 }
 
 void create_compass_page() {
@@ -2163,7 +2376,7 @@ void create_compass_page() {
     lv_obj_t *index = lv_obj_create(page);
     lv_obj_remove_style_all(index);
     lv_obj_set_size(index, px(9), px(9));
-    lv_obj_set_pos(index, px(176), px(18));
+    lv_obj_set_pos(index, px(176), px(40));
     lv_obj_set_style_bg_color(index, kRed, 0);
     lv_obj_set_style_bg_opa(index, LV_OPA_COVER, 0);
     lv_obj_set_style_transform_rotation(index, 450, 0);
@@ -2177,11 +2390,116 @@ void create_compass_page() {
     lv_obj_align(ui.compass_speed, LV_ALIGN_CENTER, 0, px(57));
 }
 
+void apply_brightness_label() {
+    if(!ui.music_bright_value) return;
+    char text[10];
+    std::snprintf(text, sizeof(text), "%u%%",
+                  static_cast<unsigned>(ui.brightness_percent));
+    if(std::strcmp(lv_label_get_text(ui.music_bright_value), text))
+        lv_label_set_text(ui.music_bright_value, text);
+    if(ui.music_bright_rays) lv_obj_invalidate(ui.music_bright_rays);
+
+}
+
+void commit_brightness(int value) {
+    const int clamped = std::clamp(value, 5, 100);
+    if(clamped == static_cast<int>(ui.brightness_percent)) return;
+    ui.brightness_percent = static_cast<std::uint8_t>(clamped);
+    apply_brightness_label();
+    if(ui.brightness_callback)
+        ui.brightness_callback(ui.brightness_percent, ui.brightness_context);
+}
+
+// Angle in degrees clockwise from 12 o'clock. Using atan2(dx, -dy) keeps the
+// compass mapping continuous across the -180/+180 wrap at the bottom.
+float dial_angle_from_point(lv_obj_t *obj, lv_point_t point) {
+    lv_area_t area;
+    lv_obj_get_coords(obj, &area);
+    const double cx = area.x1 + static_cast<double>(lv_area_get_width(&area)) / 2.0;
+    const double cy = area.y1 + static_cast<double>(lv_area_get_height(&area)) / 2.0;
+    return static_cast<float>(std::atan2(static_cast<double>(point.x) - cx,
+                                         cy - static_cast<double>(point.y)) *
+                             180.0 / kPi);
+}
+
+void music_brightness_dial_event(lv_event_t *event) {
+    const auto code = lv_event_get_code(event);
+    if(code != LV_EVENT_PRESSED && code != LV_EVENT_PRESSING &&
+       code != LV_EVENT_RELEASED && code != LV_EVENT_PRESS_LOST) return;
+    // Run before the arc's own knob-only drag handler and take over the whole
+    // disc. Stopping processing also keeps this touch away from page swipes.
+    lv_event_stop_processing(event);
+    auto *indev = lv_indev_active();
+    auto *obj = static_cast<lv_obj_t *>(lv_event_get_target_obj(event));
+    if(!indev) return;
+    if(code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) {
+        ui.brightness_dial_dragging = false;
+        return;
+    }
+    lv_point_t point;
+    lv_indev_get_point(indev, &point);
+    const float angle = dial_angle_from_point(obj, point);
+    if(code == LV_EVENT_PRESSED) {
+        ui.brightness_dial_dragging = true;
+        ui.brightness_dial_last_angle = angle;
+        ui.brightness_dial_accum = static_cast<float>(ui.brightness_percent);
+        return;
+    }
+    if(!ui.brightness_dial_dragging) return;
+    // Accumulate each frame's angular delta instead of measuring from the
+    // original press point. This keeps rotating in the same direction while
+    // the finger is held down, even after crossing the 180-degree wrap or
+    // sliding beyond the ring's bounding box.
+    float delta = angle - ui.brightness_dial_last_angle;
+    while(delta > 180.0F) delta -= 360.0F;
+    while(delta < -180.0F) delta += 360.0F;
+    ui.brightness_dial_last_angle = angle;
+    ui.brightness_dial_accum = std::clamp(
+        ui.brightness_dial_accum + delta * 95.0F / 270.0F, 5.0F, 100.0F);
+    commit_brightness(static_cast<int>(std::lround(ui.brightness_dial_accum)));
+    lv_arc_set_value(obj, ui.brightness_percent);
+}
+
+// Segmented 270-degree brightness ring, matching the reference video: the
+// reached part is bright white, the remaining part is neutral grey, and the
+// percentage sits in the middle. Line-only drawing keeps the ESP32 path cheap.
+void draw_brightness_compass(lv_event_t *event) {
+    if(lv_event_get_code(event) != LV_EVENT_DRAW_MAIN) return;
+    lv_layer_t *layer = lv_event_get_layer(event);
+    lv_obj_t *obj = static_cast<lv_obj_t *>(lv_event_get_target_obj(event));
+    lv_area_t area;
+    lv_obj_get_coords(obj, &area);
+    const int cx = area.x1 + static_cast<int32_t>(lv_area_get_width(&area) / 2);
+    const int cy = area.y1 + static_cast<int32_t>(lv_area_get_height(&area) / 2);
+    const int radius = std::min(lv_area_get_width(&area),
+                                lv_area_get_height(&area)) / 2 - px(6);
+
+    lv_draw_line_dsc_t line;
+    lv_draw_line_dsc_init(&line);
+    line.base.layer = layer;
+    line.round_start = line.round_end = 1;
+    const int active_ticks = static_cast<int>(
+        (ui.brightness_percent - 5) * 23.0 / 95.0);
+    for(int i = 0; i < 24; ++i) {
+        const double a = (-135.0 + i * 270.0 / 23.0) * kPi / 180.0;
+        const bool active = i <= active_ticks;
+        line.color = active ? kWhite : kQuiet;
+        line.opa = active ? LV_OPA_COVER : LV_OPA_60;
+        line.width = px(active ? 5 : 3);
+        const int inner = radius - px(active ? 16 : 9);
+        line.p1 = {static_cast<lv_value_precise_t>(cx + std::sin(a) * inner),
+                   static_cast<lv_value_precise_t>(cy - std::cos(a) * inner)};
+        line.p2 = {static_cast<lv_value_precise_t>(cx + std::sin(a) * radius),
+                   static_cast<lv_value_precise_t>(cy - std::cos(a) * radius)};
+        lv_draw_line(layer, &line);
+    }
+}
+
 void create_music_page() {
     lv_obj_t *page = ui.pages[MOTO_UI_PAGE_MUSIC];
     ui.music_source = make_label(page, &lv_font_montserrat_16, kQuiet, "");
     lv_obj_set_style_text_letter_space(ui.music_source, px(2), 0);
-    lv_obj_align(ui.music_source, LV_ALIGN_TOP_MID, 0, px(37));
+    lv_obj_align(ui.music_source, LV_ALIGN_TOP_MID, 0, px(200));
 
     ui.artwork_desc.header.magic = LV_IMAGE_HEADER_MAGIC;
     ui.artwork_desc.header.cf = LV_COLOR_FORMAT_RGB565;
@@ -2192,25 +2510,25 @@ void create_music_page() {
     ui.artwork_desc.data_size = sizeof(ui.artwork_pixels);
     ui.music_artwork = lv_image_create(page);
     lv_image_set_src(ui.music_artwork, &ui.artwork_desc);
-    lv_image_set_scale(ui.music_artwork, px(104) * 256 / MOTO_ARTWORK_SIDE);
-    lv_obj_align(ui.music_artwork, LV_ALIGN_CENTER, 0, px(-57));
+    lv_image_set_scale(ui.music_artwork, px(88) * 256 / MOTO_ARTWORK_SIDE);
+    lv_obj_align(ui.music_artwork, LV_ALIGN_CENTER, 0, px(-96));
     lv_obj_remove_flag(ui.music_artwork, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_flag(ui.music_artwork, LV_OBJ_FLAG_HIDDEN);
 
-    ui.music_title = make_label(page, &lv_font_montserrat_20, kWhite, "");
-    lv_obj_set_width(ui.music_title, px(260));
+    ui.music_title = make_label(page, &moto_font_nav_16, kWhite, "");
+    lv_obj_set_width(ui.music_title, px(280));
     lv_obj_set_style_text_align(ui.music_title, LV_TEXT_ALIGN_CENTER, 0);
     lv_label_set_long_mode(ui.music_title, LV_LABEL_LONG_DOT);
-    lv_obj_align(ui.music_title, LV_ALIGN_TOP_MID, 0, px(190));
-    ui.music_artist = make_label(page, &lv_font_montserrat_16, kQuiet, "");
-    lv_obj_set_width(ui.music_artist, px(260));
+    lv_obj_align(ui.music_title, LV_ALIGN_TOP_MID, 0, px(220));
+    ui.music_artist = make_label(page, &moto_font_nav_16, kQuiet, "");
+    lv_obj_set_width(ui.music_artist, px(280));
     lv_obj_set_style_text_align(ui.music_artist, LV_TEXT_ALIGN_CENTER, 0);
     lv_label_set_long_mode(ui.music_artist, LV_LABEL_LONG_DOT);
-    lv_obj_align(ui.music_artist, LV_ALIGN_TOP_MID, 0, px(216));
+    lv_obj_align(ui.music_artist, LV_ALIGN_TOP_MID, 0, px(240));
 
     static const char *labels[4] = {"<<", ">", ">>", "LIKE"};
     static const int positions[4][3] = {
-        {72, 254, 54}, {153, 247, 62}, {234, 254, 54}, {147, 312, 66},
+        {72, 268, 54}, {153, 261, 62}, {234, 268, 54}, {147, 320, 66},
     };
     for(int i = 0; i < 4; ++i) {
         ui.music_buttons[i] = lv_button_create(page);
@@ -2251,6 +2569,225 @@ void create_music_page() {
             i == 1 ? kBlack : kWhite, labels[i]);
         lv_obj_center(ui.music_button_labels[i]);
     }
+
+    // Larger compass-style brightness dial, moved down with the track text.
+    // The arc remains the input object (proven stable here); preprocess
+    // handlers take over the whole disc. PRESS_LOCK keeps the gesture alive
+    // while the finger rotates outside the ring's bounding box.
+    ui.music_bright_knob = lv_arc_create(page);
+    lv_obj_set_size(ui.music_bright_knob, px(158), px(158));
+    lv_obj_align(ui.music_bright_knob, LV_ALIGN_CENTER, 0, px(-68));
+    lv_obj_add_flag(ui.music_bright_knob, LV_OBJ_FLAG_PRESS_LOCK);
+    lv_arc_set_rotation(ui.music_bright_knob, 135);
+    lv_arc_set_bg_angles(ui.music_bright_knob, 0, 270);
+    lv_arc_set_range(ui.music_bright_knob, 5, 100);
+    lv_arc_set_value(ui.music_bright_knob, ui.brightness_percent);
+    lv_obj_set_style_arc_width(ui.music_bright_knob, px(3), LV_PART_MAIN);
+    lv_obj_set_style_arc_color(ui.music_bright_knob, kGraphite, LV_PART_MAIN);
+    lv_obj_set_style_arc_width(ui.music_bright_knob, px(3), LV_PART_INDICATOR);
+    lv_obj_set_style_arc_color(ui.music_bright_knob, kSoft, LV_PART_INDICATOR);
+    lv_obj_set_style_bg_opa(ui.music_bright_knob, LV_OPA_TRANSP, LV_PART_MAIN);
+    lv_obj_set_style_pad_all(ui.music_bright_knob, px(0), LV_PART_KNOB);
+    lv_obj_set_style_bg_opa(ui.music_bright_knob, LV_OPA_TRANSP, LV_PART_KNOB);
+    lv_obj_set_style_radius(ui.music_bright_knob, LV_RADIUS_CIRCLE, LV_PART_KNOB);
+    for(auto code : {LV_EVENT_PRESSED, LV_EVENT_PRESSING,
+                     LV_EVENT_RELEASED, LV_EVENT_PRESS_LOST})
+        lv_obj_add_event_cb(ui.music_bright_knob, music_brightness_dial_event,
+                            static_cast<lv_event_code_t>(code | LV_EVENT_PREPROCESS), nullptr);
+
+    ui.music_bright_rays = lv_obj_create(page);
+    lv_obj_remove_style_all(ui.music_bright_rays);
+    lv_obj_set_size(ui.music_bright_rays, px(158), px(158));
+    lv_obj_align(ui.music_bright_rays, LV_ALIGN_CENTER, 0, px(-68));
+    lv_obj_remove_flag(ui.music_bright_rays, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_flag(ui.music_bright_rays, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_add_event_cb(ui.music_bright_rays, draw_brightness_compass,
+                        LV_EVENT_DRAW_MAIN, nullptr);
+
+    // No centre knob: the whole segmented ring is the control and the
+    // percentage reads in the middle, as in the reference video.
+    ui.music_sun = nullptr;
+
+    ui.music_bright_value = make_label(page, &lv_font_montserrat_20, kWhite, "80%");
+    lv_obj_align(ui.music_bright_value, LV_ALIGN_CENTER, 0, px(-68));
+    lv_obj_remove_flag(ui.music_bright_value, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_flag(ui.music_bright_value, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    apply_brightness_label();
+}
+
+void draw_weather_icon(lv_event_t *event) {
+    if(lv_event_get_code(event) != LV_EVENT_DRAW_MAIN) return;
+    lv_layer_t *layer = lv_event_get_layer(event);
+    lv_area_t area;
+    lv_obj_get_coords(static_cast<lv_obj_t *>(lv_event_get_target_obj(event)), &area);
+    const int cx = area.x1 + lv_area_get_width(&area) / 2;
+    const int cy = area.y1 + lv_area_get_height(&area) / 2;
+    const std::uint8_t icon = ui.weather_valid ? ui.weather.icon : 0U;
+    const bool cloudy = icon >= 2U;
+    const bool rain = icon >= 4U && icon <= 6U;
+    const bool snow = icon == 7U || icon == 8U;
+    const bool storm = icon == 9U;
+
+    lv_draw_rect_dsc_t disc;
+    lv_draw_rect_dsc_init(&disc);
+    disc.radius = LV_RADIUS_CIRCLE;
+    disc.bg_opa = LV_OPA_COVER;
+
+    if(!cloudy || icon == 2U) {
+        const int radius = (icon == 2U) ? px(16) : px(26);
+        const int sx = (icon == 2U) ? cx - px(24) : cx;
+        const int sy = (icon == 2U) ? cy - px(22) : cy;
+        disc.bg_color = kSoft;
+        lv_area_t sun{sx - radius, sy - radius, sx + radius, sy + radius};
+        lv_draw_rect(layer, &disc, &sun);
+        lv_draw_line_dsc_t ray;
+        lv_draw_line_dsc_init(&ray);
+        ray.base.layer = layer;
+        ray.color = kSoft;
+        ray.width = px(3);
+        ray.round_start = ray.round_end = 1;
+        for(int i = 0; i < 8; ++i) {
+            const double a = i * kPi / 4.0;
+            const int inner = radius + px(6);
+            const int outer = radius + px(14);
+            ray.p1 = {static_cast<lv_value_precise_t>(sx + std::cos(a) * inner),
+                      static_cast<lv_value_precise_t>(sy + std::sin(a) * inner)};
+            ray.p2 = {static_cast<lv_value_precise_t>(sx + std::cos(a) * outer),
+                      static_cast<lv_value_precise_t>(sy + std::sin(a) * outer)};
+            lv_draw_line(layer, &ray);
+        }
+    }
+    if(cloudy) {
+        disc.bg_color = kSoft;
+        lv_area_t body{cx - px(44), cy + px(2), cx + px(42), cy + px(30)};
+        lv_draw_rect(layer, &disc, &body);
+        lv_area_t lobe1{cx - px(34), cy - px(18), cx + px(6), cy + px(22)};
+        lv_area_t lobe2{cx - px(4), cy - px(28), cx + px(38), cy + px(16)};
+        lv_draw_rect(layer, &disc, &lobe1);
+        lv_draw_rect(layer, &disc, &lobe2);
+        lv_area_t mask{cx - px(46), cy + px(22), cx + px(44), cy + px(32)};
+        disc.bg_color = kBlack;
+        lv_draw_rect(layer, &disc, &mask);
+    }
+    if(rain || snow || storm) {
+        lv_draw_line_dsc_t drop;
+        lv_draw_line_dsc_init(&drop);
+        drop.base.layer = layer;
+        drop.color = storm ? kIce : (snow ? kWhite : kSoft);
+        drop.width = px(3);
+        drop.round_start = drop.round_end = 1;
+        for(int i = 0; i < 3; ++i) {
+            const int x = cx - px(26) + i * px(24);
+            const int top = cy + px(34);
+            if(snow) {
+                disc.bg_color = kWhite;
+                lv_area_t flake{x - px(3), top, x + px(3), top + px(6)};
+                lv_draw_rect(layer, &disc, &flake);
+            } else {
+                drop.p1 = {static_cast<lv_value_precise_t>(x), static_cast<lv_value_precise_t>(top)};
+                drop.p2 = {static_cast<lv_value_precise_t>(x - px(7)),
+                           static_cast<lv_value_precise_t>(top + px(16))};
+                lv_draw_line(layer, &drop);
+            }
+        }
+    }
+}
+
+void update_weather_view() {
+    if(!ui.weather_temp) return;
+    char text[96];
+    if(!ui.weather_valid) {
+        lv_label_set_text(ui.weather_temp, "--°");
+        lv_label_set_text(ui.weather_condition, "等待天气数据");
+        lv_label_set_text(ui.weather_place, "");
+        lv_label_set_text(ui.weather_detail, "在手机端开启天气页后自动更新");
+        for(auto *label : ui.weather_hour)
+            if(label) lv_label_set_text(label, "--:--\n--°\n--");
+    } else {
+        std::snprintf(text, sizeof(text), "%d°",
+                      static_cast<int>(ui.weather.temperature_c));
+        lv_label_set_text(ui.weather_temp, text);
+        lv_label_set_text(ui.weather_condition,
+                          ui.weather.condition && ui.weather.condition[0]
+                              ? ui.weather.condition : "WEATHER");
+        lv_label_set_text(ui.weather_place,
+                          ui.weather.place && ui.weather.place[0]
+                              ? ui.weather.place : "");
+        char aqi[8] = "--", humidity[8] = "--", wind[8] = "--";
+        if(ui.weather.aqi != 0xFFU) std::snprintf(aqi, sizeof(aqi), "%u", ui.weather.aqi);
+        if(ui.weather.humidity != 0xFFU) std::snprintf(humidity, sizeof(humidity), "%u%%", ui.weather.humidity);
+        if(ui.weather.wind_kph != 0xFFFFU) std::snprintf(wind, sizeof(wind), "%u", ui.weather.wind_kph);
+        std::snprintf(text, sizeof(text), "AQI %s  湿度 %s  风速 %s km/h",
+                      aqi, humidity, wind);
+        lv_label_set_text(ui.weather_detail, text);
+        for(int i = 0; i < 5; ++i) {
+            if(!ui.weather_hour[i]) continue;
+            if(i < ui.weather.hour_count) {
+                char rain[12] = "--";
+                const int tenths = ui.weather.hour_precipitation_10mm[i];
+                const int chance = ui.weather.hour_precipitation_probability[i];
+                if(tenths != 0xFF && tenths > 0) {
+                    std::snprintf(rain, sizeof(rain), "%.1fmm", tenths / 10.0F);
+                } else if(chance != 0xFF) {
+                    std::snprintf(rain, sizeof(rain), "%d%%", chance);
+                }
+                std::snprintf(text, sizeof(text), "%02u时\n%d°\n%s",
+                              static_cast<unsigned>(ui.weather.hour[i]),
+                              static_cast<int>(ui.weather.hour_temperature_c[i]),
+                              rain);
+                lv_label_set_text(ui.weather_hour[i], text);
+            } else {
+                lv_label_set_text(ui.weather_hour[i], "--\n--°\n--");
+            }
+        }
+    }
+    if(ui.weather_icon) lv_obj_invalidate(ui.weather_icon);
+}
+
+void create_weather_page() {
+    lv_obj_t *page = ui.pages[MOTO_UI_PAGE_WEATHER];
+    lv_obj_t *title = make_label(page, &lv_font_montserrat_16, kQuiet, "WEATHER");
+    lv_obj_set_style_text_letter_space(title, px(3), 0);
+    lv_obj_align(title, LV_ALIGN_TOP_MID, 0, px(40));
+
+    // The hourly strip now carries a third precipitation line. Move the hero
+    // block up slightly so three rows stay clear of the bottom page dots.
+    ui.weather_icon = lv_obj_create(page);
+    lv_obj_remove_style_all(ui.weather_icon);
+    lv_obj_set_size(ui.weather_icon, px(112), px(100));
+    lv_obj_align(ui.weather_icon, LV_ALIGN_CENTER, 0, px(-82));
+    lv_obj_remove_flag(ui.weather_icon, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_flag(ui.weather_icon, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_add_event_cb(ui.weather_icon, draw_weather_icon, LV_EVENT_DRAW_MAIN, nullptr);
+
+    ui.weather_temp = make_label(page, &lv_font_montserrat_48, kWhite, "--°");
+    lv_obj_align(ui.weather_temp, LV_ALIGN_CENTER, 0, px(-8));
+    ui.weather_condition = make_label(page, &moto_font_nav_16, kSoft, "等待天气数据");
+    lv_obj_set_width(ui.weather_condition, px(280));
+    lv_obj_set_style_text_align(ui.weather_condition, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_align(ui.weather_condition, LV_ALIGN_CENTER, 0, px(26));
+    ui.weather_place = make_label(page, &moto_font_nav_16, kSoft, "");
+    lv_obj_set_width(ui.weather_place, px(280));
+    lv_obj_set_style_text_align(ui.weather_place, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_align(ui.weather_place, LV_ALIGN_CENTER, 0, px(46));
+    // Han labels must use the GB2312 subset font; Montserrat renders them as boxes.
+    ui.weather_detail = make_label(page, &moto_font_nav_16, kQuiet, "");
+    lv_obj_set_width(ui.weather_detail, px(300));
+    lv_obj_set_style_text_align(ui.weather_detail, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_align(ui.weather_detail, LV_ALIGN_CENTER, 0, px(64));
+
+    // Hour / temperature / precipitation, one compact column per hour. The
+    // strip is pulled inward and slightly upward so the leftmost and rightmost
+    // precipitation values (e.g. "0.1mm" or "12.3mm") stay completely inside
+    // the circular display instead of being clipped by the round bezel.
+    for(int i = 0; i < 5; ++i) {
+        ui.weather_hour[i] = make_label(page, &moto_font_nav_16, kSoft, "--\n--°\n--");
+        lv_obj_set_width(ui.weather_hour[i], px(48));
+        lv_obj_set_style_text_align(ui.weather_hour[i], LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_align(ui.weather_hour[i], LV_ALIGN_TOP_MID,
+                     px(-96 + i * 48), px(254));
+    }
+    update_weather_view();
 }
 
 void create_camera_page() {
@@ -2297,6 +2834,8 @@ void set_boot_content_opacity(void *object, int32_t opacity) {
 
 }  // namespace
 
+void create_battery_indicator(lv_obj_t *parent);
+
 extern "C" void moto_nav_ui_show_boot_screen(void) {
     /* This entry point is also used while the full UI is live. Delete every
        timer that retains widget pointers before reset_ui_state() and
@@ -2324,6 +2863,7 @@ extern "C" void moto_nav_ui_show_boot_screen(void) {
     reset_ui_state();
     ui.screen = lv_screen_active();
     lv_obj_clean(ui.screen);
+    create_battery_indicator(ui.screen);
     lv_obj_remove_flag(ui.screen, LV_OBJ_FLAG_SCROLLABLE);
     const lv_color_t boot_black = LV_COLOR_MAKE(0x00, 0x00, 0x00);
     const lv_color_t boot_white = LV_COLOR_MAKE(0xFF, 0xFF, 0xFF);
@@ -2400,20 +2940,31 @@ const char *battery_symbol(int percent) {
 
 extern "C" void moto_nav_ui_set_battery(int percent, bool charging) {
     if(!ui.battery) return;
-    char text[32];
-    if(percent >= 0) std::snprintf(text, sizeof(text), "%s %d%%",
-                                  charging ? LV_SYMBOL_CHARGE : battery_symbol(percent), percent);
-    else std::snprintf(text, sizeof(text), "%s --", LV_SYMBOL_BATTERY_EMPTY);
+    char text[24];
+    if(percent < 0) {
+        std::snprintf(text, sizeof(text), "--");
+    } else if(charging) {
+        std::snprintf(text, sizeof(text), "%s%d", LV_SYMBOL_CHARGE, percent);
+    } else {
+        std::snprintf(text, sizeof(text), "%d", percent);
+    }
     if(std::strcmp(lv_label_get_text(ui.battery), text))
         lv_label_set_text(ui.battery, text);
-    lv_obj_set_style_text_color(ui.battery, charging ? kGreen :
-                                percent >= 0 && percent <= 15 ? kAmber : kWhite, 0);
+    const lv_color_t color = charging ? kGreen :
+                             percent >= 0 && percent <= 15 ? kAmber : kWhite;
+    lv_obj_set_style_text_color(ui.battery, color, 0);
+    ui.battery_percent = percent;
+    ui.battery_charging = charging;
+    if(ui.battery_arc) lv_obj_invalidate(ui.battery_arc);
     lv_obj_remove_flag(ui.battery, LV_OBJ_FLAG_HIDDEN);
 }
 
 extern "C" void moto_nav_ui_show_charge_screen(void) {
     auto *screen = lv_screen_active();
+    ui.battery = nullptr;
+    ui.battery_arc = nullptr;
     lv_obj_clean(screen);
+    create_battery_indicator(screen);
     lv_obj_set_style_bg_color(screen, lv_color_black(), 0);
     lv_obj_set_style_bg_opa(screen, LV_OPA_COVER, 0);
     ui.charge_icon = make_label(screen, &lv_font_montserrat_48, kGreen,
@@ -2437,6 +2988,66 @@ extern "C" void moto_nav_ui_update_charge_screen(int percent, bool charging, boo
     if(std::strcmp(icon, lv_label_get_text(ui.charge_icon))) lv_label_set_text(ui.charge_icon, icon);
 }
 
+// A single transparent screen-level layer draws the battery arc directly.
+// The lv_arc widget made this thin rim segment depend on widget angle state
+// that is easy to lose; a direct draw keeps it at the exact top rim on every
+// page and in every connection state.
+void draw_battery_arc(lv_event_t *event) {
+    if(lv_event_get_code(event) != LV_EVENT_DRAW_MAIN) return;
+    lv_layer_t *layer = lv_event_get_layer(event);
+    lv_obj_t *obj = static_cast<lv_obj_t *>(lv_event_get_target_obj(event));
+    lv_area_t area;
+    lv_obj_get_coords(obj, &area);
+    const lv_point_t center = {
+        area.x1 + static_cast<int32_t>(lv_area_get_width(&area) / 2),
+        area.y1 + static_cast<int32_t>(lv_area_get_height(&area) / 2)};
+    const int radius = MOTO_UI_CANVAS_WIDTH / 2 - px(6);
+
+    lv_draw_arc_dsc_t arc;
+    lv_draw_arc_dsc_init(&arc);
+    arc.base.layer = layer;
+    arc.center = center;
+    arc.radius = static_cast<uint16_t>(radius);
+    arc.width = px(3);
+    arc.rounded = 1;
+    // Half-length top rim gauge: 30 degrees instead of the previous 60,
+    // centred on the same top position so it stays clear of the page dots.
+    constexpr int kBatteryArcStart = 255;
+    constexpr int kBatteryArcSpan = 30;
+    arc.start_angle = kBatteryArcStart;
+    arc.end_angle = kBatteryArcStart + kBatteryArcSpan;
+    arc.color = kGraphite;
+    arc.opa = LV_OPA_80;
+    lv_draw_arc(layer, &arc);
+
+    const int percent = ui.battery_percent;
+    if(percent > 0) {
+        const int clamped = percent > 100 ? 100 : percent;
+        arc.end_angle = kBatteryArcStart + (kBatteryArcSpan * clamped) / 100;
+        arc.color = ui.battery_charging ? kGreen :
+                    (clamped <= 15 ? kAmber : kWhite);
+        arc.opa = LV_OPA_COVER;
+        lv_draw_arc(layer, &arc);
+    }
+}
+
+void create_battery_indicator(lv_obj_t *parent) {
+    ui.battery_arc = lv_obj_create(parent);
+    lv_obj_remove_style_all(ui.battery_arc);
+    lv_obj_set_size(ui.battery_arc, MOTO_UI_CANVAS_WIDTH, MOTO_UI_CANVAS_HEIGHT);
+    lv_obj_set_pos(ui.battery_arc, 0, 0);
+    lv_obj_clear_flag(ui.battery_arc, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(ui.battery_arc, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(ui.battery_arc, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_add_event_cb(ui.battery_arc, draw_battery_arc,
+                        LV_EVENT_DRAW_MAIN, nullptr);
+
+    ui.battery = make_label(parent, &lv_font_montserrat_16, kWhite, "");
+    lv_obj_align(ui.battery, LV_ALIGN_TOP_MID, 0, px(13));
+    lv_obj_clear_flag(ui.battery, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_flag(ui.battery, LV_OBJ_FLAG_HIDDEN);
+}
+
 extern "C" void moto_nav_ui_create(void) {
     if(ui.camera_timer != nullptr) lv_timer_delete(ui.camera_timer);
     reset_ui_state();
@@ -2454,6 +3065,7 @@ extern "C" void moto_nav_ui_create(void) {
     create_compass_page();
     create_music_page();
     create_camera_page();
+    create_weather_page();
     // A child of navigation, above its lifecycle overlay, so REC survives
     // waiting, planning and guidance without appearing on unrelated pages.
     ui.recording_dot = lv_obj_create(ui.pages[MOTO_UI_PAGE_NAVIGATION]);
@@ -2467,13 +3079,7 @@ extern "C" void moto_nav_ui_create(void) {
     lv_obj_remove_flag(ui.recording_dot, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_flag(ui.recording_dot, LV_OBJ_FLAG_HIDDEN);
     create_page_dots();
-    ui.battery = make_label(ui.screen, &lv_font_montserrat_16, kWhite, "");
-    lv_obj_set_style_bg_color(ui.battery, kBlack, 0);
-    lv_obj_set_style_bg_opa(ui.battery, LV_OPA_90, 0);
-    lv_obj_set_style_radius(ui.battery, px(8), 0);
-    lv_obj_set_style_pad_hor(ui.battery, px(4), 0);
-    lv_obj_align(ui.battery, LV_ALIGN_BOTTOM_MID, 0, px(-28));
-    lv_obj_add_flag(ui.battery, LV_OBJ_FLAG_HIDDEN);
+    create_battery_indicator(ui.screen);
     // Press events are delivered to the topmost object under the finger, not
     // necessarily to its page. Register once across the finished tree so any
     // touch reliably wakes the dots, including the map and music controls.
@@ -2503,6 +3109,7 @@ extern "C" void moto_nav_ui_set_state(const moto_ui_state_t *state) {
         case MOTO_UI_PAGE_COMPASS: update_compass(state); break;
         case MOTO_UI_PAGE_MUSIC:
         case MOTO_UI_PAGE_CAMERA:
+        case MOTO_UI_PAGE_WEATHER:
         case MOTO_UI_PAGE_COUNT: break;
     }
 }
@@ -2654,8 +3261,12 @@ extern "C" void moto_nav_ui_set_artwork(const uint8_t *rgb565_le) {
         lv_obj_invalidate(ui.music_artwork);
     }
     lv_obj_set_flag(ui.music_artwork, LV_OBJ_FLAG_HIDDEN, !rgb565_le);
-    lv_obj_align(ui.music_title, LV_ALIGN_TOP_MID, 0, px(rgb565_le ? 190 : 131));
-    lv_obj_align(ui.music_artist, LV_ALIGN_TOP_MID, 0, px(rgb565_le ? 216 : 160));
+    if(ui.music_sun) lv_obj_set_flag(ui.music_sun, LV_OBJ_FLAG_HIDDEN, rgb565_le != nullptr);
+    if(ui.music_bright_rays) lv_obj_set_flag(ui.music_bright_rays, LV_OBJ_FLAG_HIDDEN, rgb565_le != nullptr);
+    if(ui.music_bright_value) lv_obj_set_flag(ui.music_bright_value, LV_OBJ_FLAG_HIDDEN, rgb565_le != nullptr);
+    // Keep track text just above the playback buttons in both artwork modes.
+    lv_obj_align(ui.music_title, LV_ALIGN_TOP_MID, 0, px(220));
+    lv_obj_align(ui.music_artist, LV_ALIGN_TOP_MID, 0, px(240));
 }
 
 extern "C" void moto_nav_ui_set_page_order(uint8_t packed_order) {
@@ -2695,4 +3306,32 @@ extern "C" void moto_nav_ui_set_demo_change_callback(
     moto_demo_change_callback_t callback, void *context) {
     ui.demo_callback = callback;
     ui.demo_callback_context = context;
+}
+
+extern "C" void moto_nav_ui_set_weather(const moto_ui_weather_t *weather) {
+    if(weather == nullptr) {
+        ui.weather_valid = false;
+    } else {
+        ui.weather = *weather;
+        ui.weather_valid = true;
+    }
+    update_weather_view();
+}
+
+extern "C" void moto_nav_ui_set_brightness_callback(
+    moto_ui_brightness_callback_t callback, void *context) {
+    ui.brightness_callback = callback;
+    ui.brightness_context = context;
+}
+
+extern "C" void moto_nav_ui_set_brightness(std::uint8_t percent) {
+    // Ignore an echoed phone value while the user is actively dragging;
+    // otherwise a delayed display-settings reply snaps the dial back.
+    if(ui.brightness_dial_dragging) return;
+    if(percent < 5) percent = 5;
+    if(percent > 100) percent = 100;
+    ui.brightness_percent = percent;
+    if(ui.music_bright_knob)
+        lv_arc_set_value(ui.music_bright_knob, percent);
+    apply_brightness_label();
 }

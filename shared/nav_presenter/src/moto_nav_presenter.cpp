@@ -37,6 +37,8 @@ moto_ui_mode_t map_mode(const NavSnapshot& snapshot) {
       return MOTO_UI_REROUTING;
     case NavState::Arrived:
       return MOTO_UI_ARRIVED;
+    case NavState::Cruise:
+      return MOTO_UI_CRUISE;
   }
   return MOTO_UI_ACQUIRING_FIX;
 }
@@ -48,6 +50,7 @@ moto_ui_page_t map_page(DisplayPage page) {
     case DisplayPage::Compass: return MOTO_UI_PAGE_COMPASS;
     case DisplayPage::Music: return MOTO_UI_PAGE_MUSIC;
     case DisplayPage::Camera: return MOTO_UI_PAGE_CAMERA;
+    case DisplayPage::Weather: return MOTO_UI_PAGE_WEATHER;
   }
   return MOTO_UI_PAGE_NAVIGATION;
 }
@@ -304,9 +307,34 @@ void project_building_context(const NavSnapshot& snapshot,
 
 NavPresenter::NavPresenter() { update(NavSnapshot{}); }
 
+void NavPresenter::update_drive_average(const NavSnapshot& snapshot) {
+  // Power-cycle average: accumulate across both cruise and active navigation
+  // for the whole time the device is on. NavPresenter is constructed on boot,
+  // so these members naturally reset to zero after every power-off/restart.
+  // No mode transition or BLE reconnect clears the running average.
+  const double speed_mps =
+      (snapshot.has_usable_fix && !snapshot.gnss_stale &&
+       std::isfinite(snapshot.speed_mps))
+          ? std::max(0.0, static_cast<double>(snapshot.speed_mps))
+          : 0.0;
+  if (last_drive_sample_ms_ != 0 && snapshot.now_ms > last_drive_sample_ms_) {
+    const double dt =
+        static_cast<double>(snapshot.now_ms - last_drive_sample_ms_) / 1000.0;
+    // Zero (or sub-0.2 km/h GPS jitter) pauses the average automatically.
+    // Long gaps are ignored so a disconnected phone cannot extrapolate speed.
+    if (dt <= 10.0 && speed_mps > 0.05) {
+      drive_distance_m_ += speed_mps * dt;
+      drive_moving_s_ += dt;
+    }
+  }
+  last_drive_sample_ms_ = snapshot.now_ms;
+}
+
 void NavPresenter::update(const NavSnapshot& snapshot) {
+  update_drive_average(snapshot);
   road_name_.clear();
   next_road_name_.clear();
+  instruction_.clear();
   if (snapshot.has_next_maneuver) {
     // NavSnapshot currently exposes the road associated with the next
     // maneuver, but no separate current-road field. Keep two owned copies so
@@ -316,6 +344,7 @@ void NavPresenter::update(const NavSnapshot& snapshot) {
     next_road_name_ = snapshot.next_maneuver.road_name.empty()
                           ? snapshot.next_maneuver.instruction
                           : snapshot.next_maneuver.road_name;
+    instruction_ = snapshot.next_maneuver.instruction;
   }
 
   ui_state_ = {};
@@ -345,8 +374,21 @@ void NavPresenter::update(const NavSnapshot& snapshot) {
   ui_state_.route_identity = route_identity(snapshot.route_id);
   ui_state_.route_generation = snapshot.route_generation;
   ui_state_.map_scene_revision = snapshot.map_scene_revision;
-  ui_state_.speed_kph = rounded_saturated<std::uint16_t>(
-      static_cast<double>(snapshot.speed_mps) * 3.6);
+  ui_state_.speed_deci_kph = rounded_saturated<std::uint16_t>(
+      static_cast<double>(snapshot.speed_mps) * 36.0);
+  ui_state_.speed_kph = (ui_state_.speed_deci_kph + 5U) / 10U;
+  if (drive_moving_s_ >= 1.0) {
+    const double avg_mps = drive_distance_m_ / drive_moving_s_;
+    ui_state_.has_cruise_avg = 1;
+    ui_state_.cruise_avg_deci_kph =
+        rounded_saturated<std::uint16_t>(avg_mps * 36.0);
+  }
+  // Same power-cycle accumulator as the average speed: distance is integrated
+  // only while moving, across cruise and active navigation alike, and resets
+  // when NavPresenter is reconstructed at boot. 100 m == 0.1 km, so metres
+  // must be divided by 100 (not multiplied by 10) for the 0.1 km display unit.
+  ui_state_.drive_distance_deci_km =
+      rounded_saturated<std::uint32_t>(drive_distance_m_ / 100.0);
   ui_state_.speed_limit_kph = snapshot.speed_limit_kph;
   ui_state_.heading_deg = normalized_heading(snapshot.heading_deg);
   // Route, roads and buildings share one rider-centred transform. Besides
@@ -372,6 +414,8 @@ void NavPresenter::update(const NavSnapshot& snapshot) {
   ui_state_.road_name = road_name_.empty() ? nullptr : road_name_.c_str();
   ui_state_.next_road_name =
       next_road_name_.empty() ? nullptr : next_road_name_.c_str();
+  ui_state_.instruction =
+      instruction_.empty() ? nullptr : instruction_.c_str();
 }
 
 const moto_ui_state_t& NavPresenter::ui_state() const { return ui_state_; }

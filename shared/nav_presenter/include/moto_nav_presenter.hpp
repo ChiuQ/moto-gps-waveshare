@@ -26,8 +26,14 @@ class NavPresenter {
   void apply_to_lvgl() const;
 
  private:
+  void update_drive_average(const NavSnapshot& snapshot);
+
   std::string road_name_;
   std::string next_road_name_;
+  std::string instruction_;
+  double drive_distance_m_ = 0.0;
+  double drive_moving_s_ = 0.0;
+  std::uint64_t last_drive_sample_ms_ = 0;
   moto_ui_state_t ui_state_{};
 };
 

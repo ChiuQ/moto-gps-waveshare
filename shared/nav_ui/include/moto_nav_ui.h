@@ -21,6 +21,7 @@ typedef enum {
     MOTO_UI_REROUTING,
     MOTO_UI_OFFLINE,
     MOTO_UI_ARRIVED,
+    MOTO_UI_CRUISE,
 } moto_ui_mode_t;
 
 /**
@@ -190,6 +191,10 @@ typedef struct {
     const char *road_name;
     const char *next_road_name;
     const char *instruction;
+    uint16_t speed_deci_kph;      /* 0.1 km/h, for one-decimal speed readout */
+    uint16_t cruise_avg_deci_kph; /* 0.1 km/h, power-cycle moving average (cruise + nav) */
+    uint32_t drive_distance_deci_km; /* 0.1 km, power-cycle moving distance (cruise + nav) */
+    uint8_t has_cruise_avg;
 } moto_ui_state_t;
 
 typedef struct {
@@ -202,6 +207,9 @@ typedef struct {
     uint8_t hour[5];
     int8_t hour_temperature_c[5];
     uint8_t hour_icon[5];
+    // Rainfall in 0.1 mm steps and chance of rain in percent. 0xFF = unknown.
+    uint8_t hour_precipitation_10mm[5];
+    uint8_t hour_precipitation_probability[5];
     const char *place;
     const char *condition;
     uint32_t updated_at_ms;
