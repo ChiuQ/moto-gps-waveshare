@@ -6,8 +6,11 @@ import { createAmapPlacesProvider } from "../src/amap-places.js";
 import { createAmapCitiesProvider } from "../src/amap-cities.js";
 import { transformAmapRouteV2, transformAmapRouteOptionsV2 } from "../src/amap-transformer.js";
 import { createMapTileProvider } from "../src/map-tiles.js";
+import { createOsrmProvider } from "../src/osrm-provider.js";
+import { createOsmPlacesProvider } from "../src/osm-places.js";
 import fixture from "../fixtures/amap-route-v2.json";
 import { createR2Storage } from "./r2-storage.js";
+import { createMemoryStorage } from "./memory-storage.js";
 
 // Workers only supports follow/manual. Preserve the Node provider's refusal to
 // follow redirects by inspecting the response instead of using redirect:"error".
@@ -33,7 +36,9 @@ function jsonError(code, message, status, origin, extraHeaders = {}) {
 }
 
 function createApp(env) {
-  const mode = env.MOTO_PROVIDER ?? "disabled";
+  // Default to the free no-account OSRM stack so a bare Pages deployment
+  // (which does not inject Worker vars) is live out of the box.
+  const mode = env.MOTO_PROVIDER ?? "osrm";
   const origin = env.WEB_ORIGIN ?? "";
   const basePath = env.MOTO_BASE_PATH ?? "";
   if (basePath && !/^\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_-]+$/.test(basePath)) {
@@ -45,6 +50,11 @@ function createApp(env) {
     if (typeof key !== "string" || !key.trim()) throw new Error("AMAP_WEB_SERVICE_KEY is required");
     provider = { ...createAmapProvider({ key }), ...createAmapPlacesProvider({ key }),
       ...createAmapCitiesProvider({ key }) };
+  } else if (mode === "osrm") {
+    // Free, no-account stack: OSRM routing + Photomaps/OSM place search.
+    // No key is required; all upstream calls go through this Worker.
+    provider = { ...createOsrmProvider({ fetchImpl: mapFetch }),
+      ...createOsmPlacesProvider({ fetchImpl: mapFetch }) };
   } else if (mode === "fixture") {
     provider = {
       async planRoute() { return transformAmapRouteV2(fixture, { generatedAtMs: Date.now() }); },
@@ -60,21 +70,31 @@ function createApp(env) {
     throw new Error("unsupported MOTO_PROVIDER");
   }
   // Fixture and disabled modes must stay offline even with the production 'auto' variable.
-  const mapUrl = mode === "amap" ? (env.MOTO_MAP_PMTILES_URL ?? "auto") : "disabled";
-  if (mapUrl !== "disabled") createR2Storage(env.MAP_CACHE); // Validate the binding without I/O.
+  // Both live provider modes (amap, osrm) get the real Protomaps baseline map.
+  const liveMode = mode === "amap" || mode === "osrm";
+  const mapUrl = liveMode ? (env.MOTO_MAP_PMTILES_URL ?? "auto") : "disabled";
+  // R2 is optional: when the binding exists we persist the OSM tile cache there;
+  // otherwise fall back to a per-isolate memory cache. No bucket, no card needed.
+  const hasR2 = Boolean(env.MAP_CACHE && typeof env.MAP_CACHE.get === "function" &&
+    typeof env.MAP_CACHE.put === "function");
+  const storageKind = hasR2 ? "r2" : "memory";
+  function makeStorage() {
+    return hasR2 ? createR2Storage(env.MAP_CACHE) : createMemoryStorage();
+  }
+  if (mapUrl !== "disabled") makeStorage(); // Validate without I/O.
   function maps(ctx) {
     return createMapTileProvider({ url: mapUrl, scheduleRefresh: false, fetchImpl: mapFetch,
-      storage: mapUrl === "disabled" ? undefined : createR2Storage(env.MAP_CACHE),
+      storage: mapUrl === "disabled" ? undefined : makeStorage(),
       backgroundTask: (task) => ctx.waitUntil(task),
     });
   }
   const mapProvider = mapUrl === "disabled" ? null : {
     async getTile(z, x, y) {
-      // Never share in-flight R2/PMTiles I/O between Worker requests.
+      // Never share in-flight tile I/O between Worker requests.
       const current = maps(requests.getStore());
       return current.getTile(z, x, y);
     },
-    status: () => ({ enabled: true, mode: mapUrl === "auto" ? "auto" : "fixed", storage: "r2" }),
+    status: () => ({ enabled: true, mode: mapUrl === "auto" ? "auto" : "fixed", storage: storageKind }),
   };
   const server = createGateway({ provider, mapProvider, allowedOrigin: origin, providerMode: mode });
   server.listen(8787); // Workers uses this as an internal routing key, not a TCP listener.

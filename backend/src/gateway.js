@@ -204,10 +204,12 @@ export function createGateway({
         200,
         {
           status: "ok",
-          ready_for_live_navigation: providerMode === "amap",
+          // Both amap and osrm are live route providers; fixture/disabled are not.
+          ready_for_live_navigation: providerMode === "amap" || providerMode === "osrm",
           provider: providerMode,
           capabilities: {
-            route_planning: providerMode === "amap",
+            route_planning: providerMode === "amap" || providerMode === "osrm",
+            // Free OSRM endpoints expose no live traffic; only amap does.
             route_traffic: providerMode === "amap",
             // Route Planning v2 exposes neither legal road speed limits nor
             // live signal phases. API readiness must not imply those feeds.

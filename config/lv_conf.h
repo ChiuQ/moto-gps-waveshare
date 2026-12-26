@@ -22,10 +22,14 @@
 #define LV_USE_STDLIB_SPRINTF LV_STDLIB_BUILTIN
 
 #define LV_FONT_MONTSERRAT_16 1
+#define LV_FONT_MONTSERRAT_18 1
 #define LV_FONT_MONTSERRAT_20 1
 #define LV_FONT_MONTSERRAT_28 1
+#define LV_FONT_MONTSERRAT_40 1
 #define LV_FONT_MONTSERRAT_48 1
 #define LV_FONT_SOURCE_HAN_SANS_SC_16_CJK 0
+/* Compressed Chinese glyph set (GB2312 level-1) for road names / song titles. */
+#define LV_USE_FONT_COMPRESSED 1
 
 #define LV_USE_ARC 1
 #define LV_USE_LABEL 1

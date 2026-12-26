@@ -16,11 +16,11 @@ const sourceUrl = "https://maps.example.test/test.pmtiles";
 const namespace = (value) => createHash("sha256").update(value).digest("hex").slice(0, 16);
 const tileKey = (value) => `tiles/map-v1-${namespace(value)}-15-27044-12791.json`;
 
-async function runtime(t, bindings = {}, outboundService = () => { throw new Error("unexpected network request"); }) {
+async function runtime(t, bindings = {}, outboundService = () => { throw new Error("unexpected network request"); }, r2Buckets = ["MAP_CACHE"]) {
   const mf = new Miniflare(convertV4MiniflareOptions({
     modules: true, scriptPath: fileURLToPath(new URL("../dist/worker.js", import.meta.url)),
     compatibilityDate: config.compatibility_date, compatibilityFlags: config.compatibility_flags,
-    bindings: { ...config.vars, ...bindings }, r2Buckets: ["MAP_CACHE"],
+    bindings: { ...config.vars, ...bindings }, r2Buckets,
     ratelimits: Object.fromEntries(config.ratelimits.map(({ name, ...value }) => [name, value])),
     outboundService,
   }));
@@ -53,14 +53,17 @@ function rangeResponse(request, archive) {
   } });
 }
 
-test("disabled default is offline, reports no live readiness, and preserves errors/CORS", async (t) => {
-  const mf = await runtime(t);
+test("disabled mode is offline, reports no live readiness, and preserves errors/CORS", async (t) => {
+  // Pin the mode explicitly: the deployed default is now the free `osrm` stack.
+  const mf = await runtime(t, { MOTO_PROVIDER: "disabled", MOTO_MAP_PMTILES_URL: "disabled" });
   const response = await mf.dispatchFetch("https://gateway.test/healthz");
   assert.equal(response.status, 200);
   const health = await response.json();
   assert.equal(health.ready_for_live_navigation, false);
   assert.equal(health.capabilities.surrounding_map, false);
-  assert.equal(response.headers.get("Access-Control-Allow-Origin"), config.vars.WEB_ORIGIN);
+  // An empty WEB_ORIGIN (native App default) means no CORS header is emitted.
+  assert.equal(response.headers.get("Access-Control-Allow-Origin"),
+    config.vars.WEB_ORIGIN ? config.vars.WEB_ORIGIN : null);
   assert.equal(response.headers.get("Cache-Control"), "no-store");
   const route = await requestRoute(mf);
   assert.equal(route.status, 503);
@@ -104,6 +107,50 @@ test("live mode forwards route, POI and city queries to AMap without exposing it
   const cities = await (await mf.dispatchFetch("https://gateway.test/v1/map/cities?keywords=历下区")).json();
   assert.equal(cities.cities[0].id, "370102");
   assert.equal(seen.length, 3);
+});
+
+test("osrm mode needs no key: live readiness, OSM routing and Photon search", async (t) => {
+  const seen = [];
+  const osrmPayload = {
+    code: "Ok",
+    routes: [{
+      distance: 7518.5, duration: 484.6,
+      geometry: { type: "LineString", coordinates: [[117, 36.65], [117.02, 36.66], [117.05, 36.68]] },
+      legs: [{ steps: [
+        { distance: 61.2, name: "", maneuver: { type: "depart" } },
+        { distance: 162.1, name: "经十路", maneuver: { type: "turn", modifier: "right" } },
+        { distance: 0, name: "", maneuver: { type: "arrive" } },
+      ] }],
+    }],
+  };
+  const mf = await runtime(t, { MOTO_PROVIDER: "osrm", MOTO_MAP_PMTILES_URL: "disabled" }, (request) => {
+    const url = new URL(request.url); seen.push(url.hostname);
+    if (url.hostname === "router.project-osrm.org" || url.hostname === "routing.openstreetmap.de") {
+      return Response.json(osrmPayload);
+    }
+    if (url.hostname === "photon.komoot.io") {
+      return Response.json({ features: [{ geometry: { type: "Point", coordinates: [117.11, 36.65] },
+        properties: { osm_type: "W", osm_id: 1, name: "济南奥体中心", city: "济南" } }] });
+    }
+    throw new Error(`unexpected upstream ${url.hostname}`);
+  });
+  const health = await (await mf.dispatchFetch("https://gateway.test/healthz")).json();
+  assert.equal(health.ready_for_live_navigation, true);
+  assert.equal(health.provider, "osrm");
+  assert.equal(health.capabilities.route_planning, true);
+  assert.equal(health.capabilities.route_traffic, false);
+
+  const routes = await requestRoute(mf);
+  assert.equal(routes.status, 200);
+  const routeBody = await routes.json();
+  assert.equal(routeBody.route.provider, "osrm");
+  assert.equal(routeBody.route.coordinate_system, "GCJ-02");
+  assert.ok(routeBody.route.polyline.length >= 2);
+
+  const places = await (await mf.dispatchFetch("https://gateway.test/v1/places?keywords=奥体中心")).json();
+  assert.equal(places.places[0].name, "济南奥体中心");
+  assert.ok(seen.includes("photon.komoot.io"));
+  assert.ok(seen.some((host) => host.includes("osrm")));
 });
 
 test("AMap rejection cannot fall back to a synthetic route or leak credentials", async (t) => {
@@ -155,6 +202,26 @@ test("uncached compressed PMTiles are transformed, stored in R2, and served duri
   assert.deepEqual(await cached.json(), tile); assert.equal(requests, count);
   assert.equal((await mf.dispatchFetch("https://gateway.test/v1/map/tiles/14/1/1")).status, 400);
   assert.equal((await mf.dispatchFetch("https://gateway.test/v1/map/tiles/15/1/1?url=https://evil.test")).status, 400);
+});
+
+test("without an R2 binding the memory cache serves real tiles and survives upstream outage", async (t) => {
+  const archive = pmtilesFixture(); let requests = 0; let offline = false;
+  const mf = await runtime(t, { MOTO_PROVIDER: "osrm", MOTO_MAP_PMTILES_URL: sourceUrl }, (request) => {
+    assert.equal(request.url, sourceUrl); requests++;
+    if (offline) return new Response("down", { status: 503 });
+    return rangeResponse(request, archive);
+  }, []);
+  const first = await mf.dispatchFetch("https://gateway.test/v1/map/tiles/15/27044/12791");
+  assert.equal(first.status, 200, await first.clone().text());
+  const tile = await first.json();
+  assert.ok(tile.roads.length > 0 && tile.buildings.length > 0);
+  const health = await (await mf.dispatchFetch("https://gateway.test/healthz")).json();
+  assert.equal(health.capabilities.surrounding_map, true);
+
+  const count = requests; offline = true;
+  const cached = await mf.dispatchFetch("https://gateway.test/v1/map/tiles/15/27044/12791");
+  assert.deepEqual(await cached.json(), tile);
+  assert.equal(requests, count); // served from memory, not re-downloaded
 });
 
 test("corrupt R2 cache is replaced from the actual PMTiles source", async (t) => {

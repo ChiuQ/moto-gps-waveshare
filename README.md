@@ -1,312 +1,178 @@
-<p>
-  <a href="https://xuebao.us/">
-    <img src="assets/brand/xuebao-banner-zh.png" width="1280" alt="雪豹 AI 为本项目提供开发支持：满血模型 · 稳定服务；GPT 倍率 0.2，Claude 倍率 0.35，国模聚合，DeepSeek 低至 3 折；每邀请一人奖励 $0.5，上不封顶！">
-  </a>
-</p>
+# MotoGPS · 摩托车智能终端（ESP32-S3 圆屏 + iOS App + 导航网关）
 
-> **语言 / Language:** 中文 · [English](README.en.md)
+一套完整的摩托车导航与骑行信息系统：微雪 **ESP32-S3-Touch-AMOLED-1.75C** 1.75 英寸圆形 AMOLED 屏作为车机终端，通过 BLE 与 iPhone App 连接；App 负责定位、路线规划、周边真实街区底图与天气；网关提供路线、地点搜索与底图瓦片。
 
-# Glimpse
+本仓库包含**完整可复现的全部源码、已验证的预编译圆屏固件部署产物与 GitHub Actions 自动编译配置**。所有配置示例均使用通用占位符，不含任何个人账号、域名或密钥。
 
-[Glimpse 官网](https://maler.top/) · [0.4.1 更新记录](docs/UPDATES_2026-11-30.md) · [Web 调试入口](https://maler.top/moto-gps/ride.html)
+---
 
-![Glimpse 圆屏摩托车导航终端](assets/brand/moto-gps-cover.png)
+## 目录
 
-**想自己做一台微雪版？从 [购买、固件烧录与 iPhone 安装教程](docs/WAVESHARE_DIY_GUIDE.md)开始。**
+- [功能特性](#功能特性)
+- [硬件与软件要求](#硬件与软件要求)
+- [仓库结构](#仓库结构)
+- [快速开始](#快速开始)
+- [网关配置（重点）](#网关配置重点)
+  - [方案 A：Cloudflare Pages 免费网关（推荐）](#方案-acloudflare-pages-免费网关推荐)
+  - [方案 B：Cloudflare Workers + R2](#方案-bcloudflare-workers--r2)
+  - [方案 C：自建 Node.js + 高德 Web 服务](#方案-c自建-nodejs--高德-web-服务)
+  - [App 内填写网关地址](#app-内填写网关地址)
+- [小圆屏固件：烧录与编译](#小圆屏固件烧录与编译)
+- [iOS App：编译与 IPA 安装](#ios-app编译与-ipa-安装)
+- [页面与交互说明](#页面与交互说明)
+- [BLE 协议概览](#ble-协议概览)
+- [数据源与隐私](#数据源与隐私)
+- [故障排查](#故障排查)
+- [开发与测试](#开发与测试)
+- [许可与署名](#许可与署名)
 
-[功能与使用说明书](docs/USER_MANUAL.md) · [真实导航网关配置](docs/GATEWAY_SETUP.md)
+---
 
-**用安卓手机？** 仓库已包含原生 [Android App](platforms/android/README.md)（Kotlin + Compose，与 iOS 共用导航核心和蓝牙协议，不依赖 Google Play 服务），可自行编译安装；真机配对与骑行仍在验证中。继续改进可参考 [用 AI 开发安卓版本](docs/ANDROID_AI_GUIDE.md)。
+## 功能特性
 
-~~**欢迎一起共创 Glimpse。** 如果你基于这个项目做出了安卓 App，希望你愿意把源码也公开到 GitHub，让其他人能够学习、使用并一起维护。可以先在 [Issues](https://github.com/mx3353672833-debug/moto-gps-waveshare/issues) 聊想做的功能，再通过 Pull Request 贡献代码、修复或文档；请附上构建说明和已测试的机型。我们会保留贡献者署名，相关代码沿用项目现有许可。具体参与方式见 [安卓共创邀请](docs/ANDROID_AI_GUIDE.md#一起开发安卓版本)。~~
+### 圆屏（ESP32-S3 / LVGL 9.5）
 
-**当前手机版为 Glimpse 0.4.1（iOS 构建 11，安卓构建 10）。** [本版下载](https://github.com/mx3353672833-debug/moto-gps-waveshare/releases/tag/v0.4.1)提供安卓 APK 和需自行签名的 iPhone IPA。微雪圆屏固件可按教程从源码编译。
-教程包含设备选型、原厂备份、Xcode 个人签名、配对、演示与常见问题。
-
-**作者：Maler X · 署名 / 非商业使用 · 实验性样机**
-
-一块装在车把上的圆屏，一个放在包里的 iPhone。手机负责定位、搜索与路线计算，
-圆屏通过蓝牙显示简洁导航、速度、相对航向，并遥控 Apple Music。
-
-项目基于 **Waveshare ESP32-S3-Touch-AMOLED-1.75C**，
-包含圆屏固件、iOS App、路线网关和网页调试工具。
-
-仓库同时收录自研电路板、V3 外壳、加工审阅资料和完整产品技术方案。
-当前运行版本仍是微雪成品板 + iPhone；自研部分按历史工程候选归档，具体版本见下方资料入口。
-B1 手机配套主板与 V3 外壳目前暂停推进，现阶段集中完善微雪版本。
-首图为产品外观效果图，实物与加工尺寸请以对应版本的工程文件为准。
-
-出发前在手机上搜索目的地、比较路线；开始导航后，车把上的圆屏显示眼前路口、
-转向动作和距离。地图围绕固定的车头箭头移动，灰色道路和建筑提供周围环境参照。
-滑动屏幕，还可以查看速度、航向，或操作 Apple Music。
-
-[功能详解](#功能详解) · [使用流程](#使用流程) · [硬件与开发环境](#硬件与开发环境) ·
-[安装与配置](#安装与配置) · [开发与测试](#开发与测试) · [使用许可](#使用许可与署名)
-
-[产品参数](docs/PRODUCT_SPECIFICATIONS.md) · [电路板与外壳](hardware/README.md) ·
-[技术方案 PDF / DOCX](docs/technical-proposal/README.md) · [资料总目录](docs/PROJECT_DOCUMENTATION.md)
-
-## 电路板、外壳与产品资料
-
-| 资料 | 包含内容 | 入口 |
-| --- | --- | --- |
-| 产品说明与技术参数 | 微雪样机与自研 A1 对照、显示与通信、结构尺寸、数据来源与验证状态 | [产品参数](docs/PRODUCT_SPECIFICATIONS.md) |
-| H0175 EVT A1 自研主板 | KiCad 原理图与四层 PCB、项目符号封装库、BOM/CPL、Gerber/钻孔、装配图、ERC/DRC 和 SHA-256 | [A1 完整审阅包](hardware/manufacturing/engineering-candidates/rev-a1-h0175-evt1-20260903/README_DO_NOT_ORDER.md) |
-| Rev A0 R4 主板 | A1 之前的路由基线与完整电气审阅资料，保留早期修订供比较 | [R4 审阅包](hardware/manufacturing/engineering-candidates/rev-a0-20260903-r4/README_DO_NOT_ORDER.md) |
-| V3 自研外壳 | 参数化 CAD、前框/后壳/卡口 STEP 与 STL、装配模型、二维图、结构规格及外观渲染 | [V3 文件说明](hardware/mechanical/README.md) |
-| 产品技术方案 | H0175 EVT A1 与 Rev A0 两版 Markdown、PDF、可编辑 Word，附系统架构与产品配图 | [阅读与下载](docs/technical-proposal/README.md) |
-| 审查与生成工具 | 器件封装审计、电气检查、候选包导出脚本及硬件发布检查测试 | [硬件工具](scripts/hardware/README.md) |
-
-自研 A1 使用 Ø52 mm 四层板，历史方案集成 ESP32-S3、LC76G、IMU、磁力计和
-充电电源；V3 外壳名义主体 Ø61 × 16 mm，含卡口约 19 mm。这些参数属于自研
-设计资料，与当前微雪板的尺寸和器件配置分开列出。A1、R4 均为工程审阅版本，
-保留原有 `DO NOT ORDER` 标识；上传资料不代表恢复打样或已完成生产验收。
-
-![H0175 EVT A1 自研主板正面预览](hardware/manufacturing/engineering-candidates/rev-a1-h0175-evt1-20260903/previews/pcb-top-3d.png)
-
-![V3 外壳装配模型](hardware/mechanical/generated/v3/previews/v3-isometric.png)
-
-## 目前有什么
-
-| 模块 | 功能 |
+| 能力 | 说明 |
 | --- | --- |
-| 圆屏导航 | 白色路线、下一动作图标与距离；真实道路限速和红绿灯倒计时尚未接通 |
-| iPhone | 原生导航栏与分组列表、浅深色与大字体、位置偏置搜索、搜索历史、路线预览与候选选择 |
-| 导航逻辑 | 共享 C++ 核心，路线进度、偏航检测、联网重算与周期路线/路况刷新 |
-| 灰色道路 / 建筑 | 默认在线加载周边 OSM / Protomaps 底图；支持城市、区县与沿途下载，保留内置济南地图兜底 |
-| 马表 / 航向 | 手机定位提供速度与行驶方向，板载 QMI8658 辅助相对转向 |
-| 音乐 | 歌名、歌手、播放控制，以及 Apple Music 或安卓播放器提供的当前专辑封面 |
-| 运动相机 | 从首页选择相机、控制录像，在导航页查看相机确认的录制状态 |
-| 圆屏设置 | 在手机上调节亮度，自选辅助页面及滑动顺序 |
-| 动效 / 触摸 | 黑白 Logo 淡入淡出、连接状态过渡、滑动切页、指示点自动隐藏、PWR 长按关机 |
-| 演示 | 济南大数据产业基地 D 栋附近 → 浪潮总部附近；在线请求与 OSM 离线回退明确区分 |
+| 导航页 | 转向引导卡片、距离、进度弧、真实道路与建筑底图、车辆标记 |
+| **巡航模式** | 未选择目的地时自动进入：显示 `CRUISE`、车辆标记、真实道路与建筑、实时速度与限速；**不显示导航路线与引导卡片** |
+| **巡航位置平滑** | 采用「轻量姿态帧」重锚投影原点（位移 ≥ 8 m 且间隔 ≥ 0.35 s），底图不整窗重建、不闪烁；完整场景生成期间自动暂停姿态帧避免乱序 |
+| **速度页（第 2 页）** | 实时速度保留 **1 位小数**；原 `LIVE SPEED` 位置改为显示 `AVG xx.x km/h`（无数据时 `AVG --.- km/h`），其上方新增 `DIST xx.x km` 行驶里程；两者字体/颜色/字距一致，与表盘弧线、刻度及单位互不遮挡 |
+| **平均时速与里程规则** | 一次开机周期内**巡航与导航统一累计**，速度为 0（< 0.2 km/h）自动暂停累计，停车不拉低均值；关机重启清零重新计算；定位空档 > 10 s 忽略，避免断线外推污染。行驶里程由同一累计器按 `速度 × 时间` 积分，规则与平均速度完全一致 |
+| **底图净化** | 移除所有装饰性同心圆、径向刻度与静态方格网格，只渲染手机下发的真实 `MapScene` 街道与楼房 |
+| 天气页 | 当前天气、逐小时降水、天气图标；逐小时栏整体内收上移，避免左右两侧降水数值被圆形屏幕边缘裁切；连接后自动刷新并按低频定时更新 |
+| **显示稳定性** | QSPI 时钟降至 28 MHz 留足 GDMA/PSRAM 裕量，并加入连续无帧自检与 SPI 事务自恢复，避免刷新天气时 `DMA TX underflow` 导致永久卡屏 |
+| 其他 | 触摸翻页、圆屏向手机发送翻页指令、IMU 航向、媒体控制、运动相机状态 |
 
-## 功能详解
+### iPhone App（Swift / SwiftUI）
 
-### 圆屏导航：把下一个路口看清楚
+- 精确持续定位（前/后台）、BLE 中央设备连接与状态恢复
+- 地点搜索、路线规划、多路线预览、模拟导航
+- 周边离线/在线地图场景生成（`MapScene`）与 GCJ-02 坐标转换
+- **未导航时约 1 Hz 巡航定位**：发送 `stateName = "cruise"` 的 `NavigationSnapshot`（含速度、航向、定位质量）+ 周边 `MapScene`；开始导航自动暂停巡航，结束导航自动恢复
+- **定位超时看门狗**：超过 4 秒无有效定位即发送零速度快照，防止速度页卡在旧值
+- **天气自动刷新**：BLE 连接建立约 2 秒后自动刷新一次，连接期间每 **30 分钟**低频更新，断连即暂停定时任务；手动「刷新」按钮始终可用
+- 导航网关设置入口（可随时切换自己的网关地址并「测试连接」）
 
-导航页以黑色为底，白色路线和转向提示是画面的重点。466×466 的圆形显示区域中，
-每种元素都有明确含义：
+---
 
-| 画面元素 | 表达的信息 |
-| --- | --- |
-| 固定车头箭头 | 当前行进位置的视觉锚点，指向屏幕前方 |
-| 白色粗线 | 当前导航路线在附近的走向 |
-| 灰色细线 | 周围道路的实际几何形状，帮助辨认路口、支路和道路关系 |
-| 灰色建筑块 | OSM 中收录的建筑轮廓，提供街区和园区参照 |
-| 左下动作图标 | 下一个路口的直行、左转、右转、掉头等动作 |
-| 动作旁的大号距离 | 距离这个动作还有多远，按距离切换 `m` / `km` |
-| 限速牌 | 已有显示结构，但真实道路限速尚未接通；缺少数据时隐藏 |
-| 底部圆弧 | 路线完成进度，颜色随当前路况状态变化 |
+## 硬件与软件要求
 
-例如屏幕显示右转箭头和 `300 m`，意思就是沿当前路线行驶约 300 米后右转。
-接近路口时，距离逐渐减少；通过路口后，图标和数字更新为下一项指引。
+### 硬件
 
-行驶和转弯时，路线、周边道路和建筑使用同一组位置、航向和缩放参数。
-车头箭头保持固定，地图在它下面平移、旋转，便于连续观察前方道路。
-圆屏聚焦当前路段，出发前的全程路线由 iPhone 的预览地图展示。
-
-### 地点搜索与路线选择
-
-iPhone App 使用高德地点搜索与普通驾车路线服务。搜索时会带上手机当前位置，
-优先呈现附近、相关度较高的地点。在济南输入“奥体中心”这样的关键词即可开始检索，
-也可以输入带城市名的外地地点。
-当前是普通驾车路线，不保证避开摩托车禁限行道路。
-
-搜索与选路流程包括：
-
-- 输入至少两个字开始搜索，连续输入时合并请求，按最新关键词更新结果。
-- 搜索结果显示地点名称、地址或所在区域；有当前位置时可展示距离。
-- 选择地点后保存到最近地点列表，按使用顺序保留 **8 条**，重启 App 后继续保留。
-- 点击最近地点可重新规划前往该处的路线，也可以一键清空历史。
-- 规划前刷新起点位置，再向网关请求候选路线。
-- 按高德实际返回结果提供 **最多 3 条路线**，以推荐路线、备选路线展示。
-
-路线确认页会显示起点、终点和整条路线。选中的路线高亮，其余候选以浅色显示。
-下方卡片列出各条路线的距离、预计时间和分段路况摘要，例如“路况顺畅”“部分路段缓行”。
-点击卡片切换方案，确认后再点击“开始导航”。
-
-开始时会将选中的路线交给导航核心；如果预览后起点已经明显移动，程序会从当前位置
-重新规划。路线确认与真机显示的一致性是当前持续回归测试的项目之一。
-
-### 行驶中的导航更新
-
-导航核心根据连续定位更新路线进度、下一动作距离、剩余路程和预计剩余时间。
-手机导航页同时显示目的地、圆屏连接状态、定位状态与当前路况。
-
-偏航判断结合偏离距离与连续定位确认。满足条件后，App 发起重新规划，
-取得新路线后将指引同步给圆屏。路况通过周期请求刷新；核心默认配置约每 60 秒
-发起一次更新，实际请求节奏还受网络状态、重试和服务配额影响。
-当前路线仍以白线显示，按路段着色及未知、过期路况的呈现仍在完善。
-红绿灯倒计时和可信的当前道路限速数据尚未接通。
-
-定位质量、请求编号、路线版本都参与状态更新。手机保留当前导航状态，
-圆屏重新完成连接和协议握手后，程序会尝试补发最新路线与显示数据。
-后台连接和跨城路线的验证进展集中记录在[开发进度](#开发进度)。
-
-### 在线周边地图与离线下载
-
-背景小地图使用 OpenStreetMap / Protomaps 道路和建筑数据。配置可用网关后，
-导航默认按当前位置在线加载周边底图，保存已访问区域；网络不可用时复用本地数据。
-底图已经不限于随包的济南数据，但能否下载及当地道路、建筑完整程度取决于数据源与网络。
-
-在 iPhone 首页点「离线地图」（也可从「设置」进入）：
-
-- 「下载城市地图」可搜索城市或区县，预览范围后下载；范围较大时建议先选区县。
-- 选好路线后，可「下载这条路线周边」，保存沿途约一公里范围的底图。
-- 下载可以暂停、继续和删除；自动缓存最多 128 MB，手动下载最多 512 MB，共用瓦片只保存一份。
-- 离线底图不包含实时路况；搜索地点、规划新路线和联网重算仍需要网络。
-
-原有济南 SQLite 地图库仍随 App 提供，作为覆盖区域内的本地兜底：
-
-| 当前内置数据包 | 数量 |
-| --- | ---: |
-| 文件体积 | 9.73 MiB |
-| 道路折线 | 47,468 条 |
-| 道路节点 | 266,985 个 |
-| 建筑轮廓 | 26,702 个 |
-| 建筑节点 | 148,140 个 |
-
-导航时，手机从在线瓦片、已保存地图或可用的济南兜底数据中筛选当前位置周围约 500 米
-的道路和建筑，再通过 BLE 发给圆屏。查询窗口随位置滚动，圆屏不保存整座城市地图。
-
-目前单个显示窗口最多容纳 24 条背景道路、192 个道路点，以及 16 个建筑、128 个建筑点。
-这种分工让手机保存完整区域数据，圆屏负责绘制当前视野。地图密度取决于当地 OSM
-收录情况、要素筛选策略和窗口容量；建筑覆盖较完整的区域会有更丰富的街区细节。
-
-路线规划与路况由在线高德服务提供，圆屏灰色环境图层来自 OSM / Protomaps，
-手机全程预览底图由 Apple 地图提供。它们是不同数据层，离线下载不等于离线导航。
-长期部署需准备稳定、获准使用的数据源，保留 OSM 署名与许可入口。
-地图下载流程见[九月更新](docs/UPDATES_2026-09-16.md)，原有数据库格式和重建工具见
-[离线地图说明](shared/offline_map/README.md)。
-
-### 马表与航向页
-
-马表页以大号数字显示当前速度，单位为 `km/h`，外圈刻度和圆弧随速度变化。
-页面围绕实时速度设计，适合在圆屏上快速读取。
-
-航向页显示角度、方位字母、旋转刻度和当前速度。手机定位提供行驶方向，
-圆屏上的 QMI8658 六轴传感器提供短时角速度，用于补偿转动过程中的显示变化。
-
-手机放在包里时，行驶方向取自位置运动产生的 `CLLocation.course`；
-圆屏的相对转角取自设备自身陀螺仪。低速或静止时冻结不可靠的航向变化并抑制残余速度，
-恢复行驶后再由定位航向逐渐校正。静止绝对北向属于后续磁力计扩展的范围。
-
-### Apple Music 控制
-
-音乐页通过 iPhone 的系统音乐播放器控制 Apple Music，显示音乐来源、曲目标题、
-歌手和播放状态。圆屏提供上一首、播放/暂停、下一首三个操作按钮。
-
-首次使用时，在 iPhone 上授权媒体资料库访问，并在 Apple Music 中准备好播放队列。
-触摸圆屏按钮后，命令经 BLE 发送到手机；播放器处理动作后，最新曲目与状态再回传圆屏。
-手机授权状态和播放器状态决定音乐功能的可用情况。
-
-声音继续沿用 iPhone 当前的音频输出，例如头盔蓝牙耳机。圆屏承担显示与遥控，
-适合与手机现有的音乐播放方式搭配使用。
-
-### 开机、连接与触摸交互
-
-上电后先显示黑白 `Glimpse` Logo，经过淡入、停留和淡出进入连接界面。
-面板在纯黑首帧准备好后点亮，减少启动闪白。
-
-```text
-开机 Logo → 准备连接 / 连接中 → 绿色连接成功 → 准备出发 → 导航画面
-```
-
-等待手机时，圆屏与手机图标之间的三个点静止。建立连接时，三个点依次亮起。协议握手完成后，绿色成功状态停留约 0.9 秒，
-再进入准备出发页，提示到手机选择目的地。开始规划与取得路线时，页面继续随状态切换。
-
-- 左右滑动切换导航、马表、航向、音乐页面；音乐页按手机能力开放。
-- 底部指示点用于识别当前页面，停留五秒后自动隐藏。
-- 触摸或换页后，指示点重新出现。
-- 侧面 PWR 按住约三秒，显示关机画面并向 AXP2101 请求关机；USB 供电场景还有深睡处理。
-
-### 演示导航
-
-App 在“设置”中提供“演示导航”入口，使用以下公共地点作为固定演示场景：
-
-**济南大数据产业基地 D 栋附近 → 浪潮集团总部附近。**
-
-联网演示优先请求当次高德路线，再沿返回的路线几何连续生成模拟位置。
-离线回退使用随仓库提供的 OSM 路线，经过园区车道、新泺大街、崇华路和浪潮路，
-全长约 1.49 公里。演示位置同样经过导航核心、BLE 协议和圆屏 UI。
-
-坐在桌前即可观察动作图标与距离的对应关系、地图滚动、转弯旋转、周边灰路与建筑，
-也能检查连接状态切换和页面排版。Web 工具提供同源界面的浏览器预览。
-演示数据的道路来源、生成方式和 OSM 署名见[演示夹具说明](shared/demo_fixture/README.md)。
-
-## 使用流程
-
-完成首次安装和配置后，一次导航按下面的顺序操作：
-
-1. 给圆屏上电，在 iPhone 上打开 Glimpse。
-2. 查看连接状态；首次配对时按 iOS 提示完成蓝牙配对和权限授权。
-3. 输入目的地，或者从最近地点中选择一个终点。
-4. 在全程地图中查看路线，比较候选卡片的距离、用时与路况。
-5. 选择路线并点击“开始导航”，手机开始更新位置，圆屏显示当前路段和下一动作。
-6. 停车时可滑动查看马表、航向和音乐页面，按需切歌。
-7. 到达后查看到达状态，在手机上结束导航；收车时长按圆屏 PWR 关机。
-
-iPhone 提供网络和定位，圆屏通过 BLE 连接手机。当前后台连接可靠性仍在验证中，
-请先在安全静止环境完成锁屏、恢复连接和状态同步测试。
-调试及操作请停车后进行，行驶时请结合成熟导航软件核对路线。
-
-## 硬件与开发环境
-
-### 终端硬件
-
-| 项目 | 当前适配 |
+| 项目 | 规格 |
 | --- | --- |
 | 开发板 | Waveshare ESP32-S3-Touch-AMOLED-1.75C |
-| 主控 | ESP32-S3 |
-| 存储 | 32 MB Flash、8 MB PSRAM |
-| 显示 | 1.75 英寸圆形 AMOLED，466×466 |
-| 显示驱动 | CO5300，QSPI，RGB565 |
+| 主控 | ESP32-S3，32 MB Flash，8 MB PSRAM |
+| 屏幕 | 1.75 英寸圆形 AMOLED，466 × 466，CO5300 / QSPI / RGB565 |
 | 触摸 | CST9217 电容触摸 |
-| 运动传感器 | QMI8658 六轴 IMU |
-| 电源管理 | AXP2101，USB-C / 配套锂电池 |
-| 手机连接 | BLE，自定义导航 GATT 服务 |
+| 传感器 | QMI8658 六轴 IMU |
+| 电源 | AXP2101，USB-C / 配套锂电池 |
+| 手机 | iPhone，iOS 17+，支持蓝牙 LE 与后台定位 |
 
-准备一条支持数据传输的 USB-C 线。使用电池时，按微雪对 **1.75C** 的规格、
-插头和极性要求选择。刷写前请核对完整板型；板级连接与固件步骤见
-[ESP32 说明](platforms/esp32/README.md)。
+准备一条支持数据传输的 USB-C 线；使用电池时按板卡规格选择插头与极性。刷写前核对完整板型并先做完整 Flash 备份。
 
-### 软件工具
+### 软件
 
-| 用途 | 环境 |
+| 用途 | 版本 |
 | --- | --- |
-| iPhone App | iOS 17+；Mac、Xcode 16+ / Swift 6 工具链、XcodeGen |
-| 圆屏固件 | ESP-IDF **5.5.5**，Waveshare BSP **3.0.0** |
-| 共享 UI | LVGL **9.5.0 对应固定提交** |
-| 路线网关 | Node.js 20+；建议 Node.js 24+ 运行本文配置示例 |
-| C++ 测试 | CMake、支持 C++17 的编译器 |
-| Web 预览 | Emscripten、CMake、HTTP 静态服务器 |
-| 地图重建 | Node.js 24+、osmium-tool、jq |
+| 圆屏固件源码编译 | ESP-IDF **5.5.5**，Waveshare BSP **3.0.0** |
+| 共享 LVGL UI | LVGL **9.5.0 固定提交**（以 `.gitmodules` 为准） |
+| iOS App 编译 | macOS + Xcode 16+ / Swift 6 + XcodeGen（`xcodegen`） |
+| 网关运行 | Node.js **20+**（推荐 24+）；或 Cloudflare 免费账号 |
+| C++ 测试 | CMake + C++17 编译器 |
+| Web 预览 | Emscripten + CMake |
 
-真实导航需要配置自己的高德 Key、HTTPS 网关和 Apple 开发者签名。
+---
 
-## 安装与配置
+## 仓库结构
 
-### 1. 获取源码
-
-```sh
-git clone --recurse-submodules https://github.com/mx3353672833-debug/moto-gps-waveshare.git
-cd moto-gps-waveshare
+```text
+.
+├── firmware/                     # 预编译圆屏应用固件（可直接烧录到 0x10000）
+│   └── moto_gps_esp32.bin
+├── platforms/
+│   ├── esp32/                    # ESP32-S3 固件：BLE、显示驱动、导航桥接、分区表
+│   ├── ios/                      # iOS App（Swift/SwiftUI）、XcodeGen 工程、单元测试
+│   ├── android/                  # 上游保留的 Android 端源码
+│   └── web/                      # LVGL WASM 预览壳
+├── shared/
+│   ├── ble_protocol/             # BLE 二进制协议与编解码（含 Cruise=6）
+│   ├── nav_core/                 # 定位、路线、导航状态机
+│   ├── nav_presenter/            # NavSnapshot → UI 状态（含开机周期平均速度与行驶里程累计）
+│   ├── nav_ui/                   # LVGL 圆屏 UI 与字库
+│   ├── offline_map/              # 内置离线底图数据
+│   └── coordinates/              # WGS-84 / GCJ-02 转换
+├── backend/
+│   ├── src/                      # 网关核心：路由、地点、瓦片、缓存、OSRM/OSM/高德 provider
+│   ├── cloudflare/               # Workers + R2 部署配置
+│   ├── pages-dist/               # Cloudflare Pages 部署产物（_worker.js 已打包）
+│   └── .env.example              # 自建 Node.js 网关配置样例
+├── scripts/                      # iOS、Web、资源生成脚本
+├── docs/                         # 上游详细设计与部署文档
+├── tests/                        # C++ 原生测试
+├── hardware/                     # 硬件原理图、PCB、结构件资料
+├── .github/workflows/            # iOS 未签名 IPA 自动构建（并行多 macOS 镜像）
+└── README.md                     # 本文档
 ```
 
-上述命令会同时获取固定版本的 LVGL。使用 GitHub 的 Download ZIP 时，
-还需将 LVGL 提交 `85aa60d18b3d5e5588d7b247abf90198f07c8a63` 的源码放入 `third_party/lvgl/`。
+---
 
-下面的命令均以仓库根目录为起点。
+## 快速开始
 
-### 2. 配置路线网关
+最短可用路径（无需自己编译任何源码）：
 
-也可以选择新增的 [Cloudflare Workers + R2 部署](backend/cloudflare/README.md)，无需维护 Node 服务器。下面仍是原有服务器方案。
+1. 按 [方案 A](#方案-acloudflare-pages-免费网关推荐) 部署一个免费网关，记下 `https://<你的项目名>.pages.dev/`；
+2. 按 [小圆屏固件：烧录与编译](#小圆屏固件烧录与编译) 把 `firmware/moto_gps_esp32.bin` 烧录到 `0x10000`；
+3. 按 [iOS App：编译与 IPA 安装](#ios-app编译与-ipa-安装) 用 GitHub Actions 编译未签名 IPA 并侧载到 iPhone；
+4. App 首次运行允许定位、精确位置、蓝牙权限 → 设置 → 导航网关填入第 1 步地址 → **测试连接** → **保存**；
+5. 打开蓝牙，连接广播名为 **`Glimpse`** 的圆屏即可。
 
-网关将 App 的搜索和路线请求转换为高德 Web 服务请求，再返回统一格式的导航数据。
-高德 Key 保存在服务端环境变量中。
+---
 
-先运行后端自动测试，再创建自己的配置文件：
+## 网关配置（重点）
+
+App 的地点搜索、路线规划与周边真实街区底图都通过 HTTPS 网关获取。网关不保存定位轨迹，密钥（如使用高德）只放在服务端。提供三种方案，任选其一。
+
+### 方案 A：Cloudflare Pages 免费网关（推荐）
+
+**优点**：免费、免信用卡、免高德 Key、国内可直连 `pages.dev`，路线使用 OSRM，地点使用 OSM/Photon，底图使用 Protomaps/OSM 瓦片。
+
+1. 注册 Cloudflare 账号（邮箱注册即可，无需绑定支付方式）。
+2. 进入 **Workers & Pages → Create → Pages → Upload assets**，填写自定义项目名（例如 `my-moto-gateway`），把本仓库 `backend/pages-dist/` 目录内的文件（`_worker.js`、`index.html`、`wrangler.jsonc`）直接拖入上传并部署。
+   - 或使用 CLI（在仓库根目录执行，**必须带 `--no-bundle`**）：
+     ```sh
+     npx wrangler pages deploy backend/pages-dist \
+       --project-name <你的项目名> --no-bundle
+     ```
+   - ⚠️ 不要省略 `--no-bundle`：Pages 二次打包会把 `node:http` 替换为未实现版本，导致所有请求 503。
+3. 部署完成后得到地址 `https://<你的项目名>.pages.dev/`。浏览器打开 `/healthz` 验证：
+   ```text
+   https://<你的项目名>.pages.dev/healthz
+   ```
+   应返回 `"status":"ok"` 且 `"ready_for_live_navigation":true`。
+4. `backend/pages-dist/_worker.js` 已内置默认 `MOTO_PROVIDER=osrm`，无需额外配置环境变量；如需改用高德，在 Pages 项目 Settings → Environment variables 中设置 `MOTO_PROVIDER=amap` 与 `AMAP_WEB_SERVICE_KEY`。
+
+> 若 `pages.dev` 在当前网络不稳定，可尝试方案 B 或方案 C，或在 Cloudflare 为 Pages 项目绑定自定义域名。
+
+### 方案 B：Cloudflare Workers + R2
+
+适合需要 R2 持久化地图缓存的场景：
+
+```sh
+cd backend/cloudflare
+npm install
+npx wrangler r2 bucket create <你的R2桶名>
+# 编辑 wrangler.jsonc：name、vars、r2_buckets bindings
+npx wrangler deploy
+```
+
+详细变量说明见 `backend/cloudflare/README.md`。默认返回地址形如
+`https://moto-gps-gateway.<你的子域>.workers.dev/`（注意国内网络对 `workers.dev` 的访问可能受限）。
+
+### 方案 C：自建 Node.js + 高德 Web 服务
+
+适合希望使用高德路线/地点数据、自有 HTTPS 域名的场景：
 
 ```sh
 npm ci --prefix backend
@@ -316,249 +182,203 @@ cp backend/.env.example backend/.env
 
 编辑 `backend/.env`：
 
-| 配置项 | 填写内容 |
+| 配置项 | 说明 |
 | --- | --- |
-| `MOTO_PROVIDER` | 真实导航填写 `amap`；本地协议测试用 `fixture`；待配置服务用 `disabled` |
-| `AMAP_WEB_SERVICE_KEY` | 自己申请的高德 Web 服务 Key |
-| `PORT` | 后端监听端口，默认 `8787` |
-| `WEB_ORIGIN` | 使用 Web 工具时填写网页的实际 Origin |
-| `MOTO_MAP_PMTILES_URL` | `auto` 选择兼容的 Protomaps 构建；也可指定自己的 HTTPS PMTiles 地址，`disabled` 关闭在线底图 |
-| `MOTO_MAP_CACHE_DIR` | 地图缓存目录，默认 `.cache/map-tiles` |
-| `MOTO_MAP_CACHE_MAX_BYTES` | 服务端缓存字节上限，默认 `1073741824` |
+| `MOTO_PROVIDER` | `amap` 真实导航；`osrm` 免费 OSRM；`fixture` 本地协议测试；`disabled` 占位 |
+| `AMAP_WEB_SERVICE_KEY` | 自己申请的高德 **Web 服务** Key（仅 `amap` 模式需要） |
+| `PORT` | 监听端口，默认 `8787` |
+| `WEB_ORIGIN` | Web 调试页面的 Origin，留空表示不限制 |
+| `MOTO_MAP_PMTILES_URL` | `auto` 自动选择 Protomaps 构建；可填自有 HTTPS PMTiles 地址；`disabled` 关闭在线底图 |
+| `MOTO_MAP_CACHE_DIR` | 瓦片缓存目录，默认 `.cache/map-tiles` |
+| `MOTO_MAP_CACHE_MAX_BYTES` | 服务端缓存上限（字节），默认 `1073741824` |
 
-用 Node.js 24+ 显式加载配置并启动：
+启动：
 
 ```sh
 node --env-file=backend/.env backend/src/server.js
 ```
 
-服务默认监听 `127.0.0.1:8787`。部署时，用自己的 HTTPS 反向代理把
-`/moto-gps/api/` 转发到这个服务，供手机访问。
-检查 `/healthz` 中的 `provider` 为 `amap`、`ready_for_live_navigation` 为 `true`，
-再完成一次真实地点搜索与路线请求，确认账号权限、配额和网络。
+服务默认监听 `127.0.0.1:8787`。用自有 HTTPS 反向代理把 `/moto-gps/api/` 转发到本地服务供手机访问，并配置访问控制、TLS、限流与日志脱敏。验证 `/healthz` 中 `provider` 与 `ready_for_live_navigation`，再做一次真实地点搜索与路线请求。
 
-对公网部署时，请配置访问控制、TLS、配额限制和日志脱敏。
-完整 API 与部署说明见[路线网关文档](backend/README.md)。
+### App 内填写网关地址
 
-### 3. 构建并安装 iPhone App
+- **运行时修改**：App → **设置** → **导航网关** → 填入完整 HTTPS 地址（**末尾必须带 `/`**）→ **测试连接** → **保存**。
+- **编译期默认值**：编辑 `platforms/ios/project.yml` 中的 `MOTOGPSGatewayBaseURL`，例如 `https://YOUR-DOMAIN/moto-gps/api/`，然后执行 `xcodegen generate`。代码中的兜底占位为 `https://example.invalid/moto-gps/api/`，未配置网关时不会连接任何真实服务。
+- 已保存的网关配置持久化在 App 的 `UserDefaults` 中；调试时传启动参数 `--moto-reset-gateway` 可重置为编译期默认值。
 
-也可以直接下载 IPA，在 App 中填写网关地址，无需自己用 Mac 编译：[IPA 安装说明](docs/IOS_SIDELOAD.md)。
+---
 
-编辑 `platforms/ios/project.yml`，设置：
+## 小圆屏固件：烧录与编译
 
-- `MOTOGPSGatewayBaseURL`：自己的 HTTPS 网关地址，例如 `https://YOUR-DOMAIN/moto-gps/api/`。
-- `PRODUCT_BUNDLE_IDENTIFIER`：自己可用的唯一标识；App 与两个测试目标分别设置。
-- `DEVELOPMENT_TEAM`：自己的签名团队，也可以在 Xcode 中选择。
+### 分区布局
 
-App 默认网关为示例地址 `https://example.invalid/moto-gps/api/`，使用前替换成自己的服务。
-配置来源是 `project.yml`，XcodeGen 会据此更新工程与 `Info.plist`。
+| 分区 | 偏移 | 大小 | 说明 |
+| --- | --- | --- | --- |
+| `nvs` | `0x9000` | 24 KB | 非易失配置 |
+| `phy_init` | `0xf000` | 4 KB | 射频校准 |
+| `factory` | `0x10000` | 8 MB | 应用固件 |
+| `storage` | 紧随 factory | 7 MB | SPIFFS 离线数据 |
 
-```sh
-(cd platforms/ios && xcodegen generate)
-open platforms/ios/MotoGPS.xcodeproj
-```
+（`platforms/esp32/partitions.csv` 为权威定义。）
 
-连接并信任自己的 iPhone，按 Xcode 提示启用开发者模式，选择 MotoGPS scheme、
-自己的设备和签名团队，再点击 Run 安装。
-首次运行按提示允许定位、精确位置、蓝牙及所需媒体权限。
-详细步骤和签名说明见[iOS 文档](platforms/ios/README.md)。
+### 方式 1：直接烧录预编译固件（推荐）
 
-### 4. 构建并刷入圆屏
-
-安装、激活 ESP-IDF 5.5.5 环境后执行：
+仓库 `firmware/moto_gps_esp32.bin` 为已验证的应用镜像，烧到 `0x10000` 即可。以 ESP-IDF 自带 `esptool` 为例：
 
 ```sh
-idf.py -C platforms/esp32 set-target esp32s3
-idf.py -C platforms/esp32 build
+# 1) 先备份原厂 Flash（PORT 换成实际串口，例如 COM4 或 /dev/ttyUSB0）
+python -m esptool --port PORT --baud 460800 read_flash 0x0 0x1000000 backup_16mb.bin
+
+# 2) 写入应用固件
+python -m esptool --port PORT --baud 460800 --before default_reset --after hard_reset \
+  write_flash 0x10000 firmware/moto_gps_esp32.bin
 ```
 
-构建会获取固定依赖，在 `platforms/esp32/build/` 生成应用、bootloader 和分区表。
-首次刷写前，按[固件文档的备份步骤](platforms/esp32/README.md#备份和刷写)
-核对型号、Flash 容量和安全状态，保存原厂完整备份。
-
-确认备份完成并接受替换原厂应用后，将 `PORT` 换成实际 USB 串口：
+如果使用 `idf.py`：
 
 ```sh
 idf.py -C platforms/esp32 -p PORT flash monitor
 ```
 
-设备启动后以 `Glimpse` 广播。打开 iPhone App 完成配对与握手，
-圆屏进入准备出发页后，即可按照上面的使用流程选择路线。
+> 首次写入或换板时建议使用 `idf.py flash`，它会同时写入 bootloader、分区表与应用；仅更新应用时按上面 `0x10000` 单分区写入即可。
 
-### 5. 在浏览器预览界面
-
-安装并激活 Emscripten 后，构建共享 LVGL WebAssembly 运行时：
+### 方式 2：从源码编译
 
 ```sh
-./scripts/build_web.sh
-python3 -m http.server 4173 --directory .
+git clone --recurse-submodules <本仓库地址>
+cd <仓库目录>
+
+# 激活 ESP-IDF 5.5.5 环境后
+idf.py -C platforms/esp32 set-target esp32s3
+idf.py -C platforms/esp32 build
+idf.py -C platforms/esp32 -p PORT flash monitor
 ```
 
-浏览器打开：
+`--recurse-submodules` 会拉取固定提交的 `third_party/lvgl`；若使用 ZIP 下载，需将 LVGL 对应提交源码放入 `third_party/lvgl/`。ESP-IDF 会在首次编译自动下载 `managed_components` 中的 Waveshare BSP。
 
-```text
-http://127.0.0.1:4173/platforms/web/shell/index.html?demo=1
+启动后设备以 **`Glimpse`** 广播 BLE。
+
+---
+
+## iOS App：编译与 IPA 安装
+
+### 方式 1：GitHub Actions 自动编译未签名 IPA（无需 Mac）
+
+本仓库 `.github/workflows/ios-sideload.yml` 会在推送到 `platforms/ios/**`、`shared/**`、`scripts/ios/**` 或 workflow 文件，或手动触发 `Run workflow` 时自动构建。
+
+为提高托管 macOS 容量紧张时抢到构建机的概率，workflow 使用 `strategy.matrix` 并行发起 `macos-15`、`macos-14`、`macos-15-intel` 三个 job（`cancel-in-progress: false`、`fail-fast: false`），并跳过耗时的模拟器 UI 测试，只编译并打包未签名 IPA。**任意一个 job 成功即可**：
+
+1. 打开仓库的 **Actions → iOS sideload build**；
+2. 等待任一 `build (macos-xx)` job 变绿（若长时间排队，只点该 run 的 `Re-run failed jobs`，勿重复触发新 run）；
+3. 在该 run 底部 **Artifacts** 下载 `Glimpse-unsigned-IPA-<镜像名>`，解压得到 `*.ipa` 与 `SHA256SUMS.txt`；
+4. 用你惯用的侧载工具对未签名 IPA 重签名后安装到 iPhone。
+
+> 若 GitHub 官方托管 macOS runner 暂时容量不足（报错 `The job was not acquired by Runner of type hosted even after multiple attempts` 且 `runner_id: 0`），这与代码无关：错峰重试、在自有 Mac 上注册 self-hosted runner，或使用其他 macOS CI 服务均可解决。
+
+### 方式 2：本地 Xcode 编译
+
+```sh
+# 修改 platforms/ios/project.yml：
+#   MOTOGPSGatewayBaseURL = 你的网关 HTTPS 地址
+#   PRODUCT_BUNDLE_IDENTIFIER = 你自己的唯一标识
+#   DEVELOPMENT_TEAM = 你的 Apple 开发者团队 ID
+(cd platforms/ios && xcodegen generate)
+open platforms/ios/MotoGPS.xcodeproj
 ```
 
-也可以分别预览连接状态，把查询参数改为 `?deviceState=connecting`、
-`?deviceState=success`、`?deviceState=ready` 或 `?deviceState=planning`。
-这些状态使用共享 LVGL 界面渲染，适合开发时检查动画和排版。
+在 Xcode 中选择 MotoGPS scheme 与已信任的 iPhone，按提示完成签名后 Run 安装。首次运行允许定位、精确位置、蓝牙权限。
 
-查看和调试界面可用 [Web 调试工具](platforms/web/shell/README.md)，使用时保持网页前台亮屏。
-线上调试入口是 [/moto-gps/ride.html](https://maler.top/moto-gps/ride.html)；
-[Glimpse 官网](https://maler.top/) 位于域名首页，网站本身不开源。
-手机后台定位和 BLE 连接由 iOS App 负责，当前验证进度见[已知问题](docs/KNOWN_ISSUES.md)。
+### 首次连接检查清单
 
-## 实现方式
+- iPhone 蓝牙开启，App 有定位与蓝牙权限，并允许后台定位；
+- 网关地址末尾带 `/`，`/healthz` 返回 `status: ok`；
+- 圆屏已烧录本仓库固件，广播名 `Glimpse`；
+- 在 App 中连接圆屏，等待协议握手完成（显示 `V1`）。
 
-iPhone 负责位置、完整路线、地图下载与缓存，ESP32 负责接收显示状态、处理本机运动输入、
-绘制圆屏和回传触摸命令。后端负责高德服务调用、Protomaps 数据读取、格式转换与缓存。
+---
 
-```text
-高德 Web 服务 ───────┐
-OSM / Protomaps ─────┴→ HTTPS 网关与缓存 ←→ iPhone App
-                                      │
-                Core Location + 共享导航核心 + 在线 / 离线地图查询
-                                      │ BLE
-                                      ▼
-                   ESP32 接收状态 + QMI8658 相对转向
-                                      │
-                           NavPresenter → LVGL → 圆屏
+## 页面与交互说明
 
-圆屏触摸 / 音乐操作 ─────── BLE ───────→ iPhone
-```
+圆屏支持触摸/翻页，主要页面：
 
-### 共享导航与界面
+1. **导航 / 巡航页（第 1 页）**
+   - **未选择目的地**：自动进入巡航模式，状态显示 `CRUISE`，显示实时速度徽标、车辆标记、限速与周边真实道路/建筑；不绘制导航路线、不显示引导卡片。位置按 ≥ 8 m 位移平滑重锚。
+   - **导航中**：显示路线、转向引导、距离与进度弧，同时保留真实街区底图。
+   - 底图只来自手机下发的真实 `MapScene`，无装饰圆圈与静态方格。
+2. **速度页（第 2 页）**
+   - 中央大号数字为实时速度，**保留 1 位小数**（如 `42.6`）；
+   - 底部原 `LIVE SPEED` 位置显示 `AVG xx.x km/h`，为**本次开机以来的平均时速**；其上一行显示 `DIST xx.x km`，为**本次开机以来的行驶里程**。两者均按巡航与导航统一累计，速度 < 0.2 km/h 时暂停计算，关机重启清零。
+3. **天气页**：显示当前天气与逐小时降水（逐小时栏已内收上移，左右降水数值如 `0.1mm` 完整可见）。App 与圆屏连接后自动刷新天气，连接期间每 30 分钟更新一次，断连暂停；也可在 App「天气数据」区手动刷新。
+4. **其他页**：航向/指南针、媒体控制、运动相机状态等。
 
-路线进度、偏航状态和显示数据结构放在共享 C++ 模块中。iOS 通过 Objective-C++ 桥接调用
-导航核心；Web 和 ESP32 共同编译 `NavPresenter` 与 LVGL UI。
-调整圆屏布局、动作图标或地图绘制时，可以先用 Web 观察，再在实机验证。
+---
 
-完整路线保存在手机端，圆屏接收当前视野所需的路线几何与周边环境窗口。
-请求位置使用 WGS84，导航几何统一为 GCJ-02；地图预览按平台坐标要求进行转换。
-相关约定见[架构说明](docs/ARCHITECTURE.md)和[路线协议](shared/protocol/README.md)。
+## BLE 协议概览
 
-### BLE 数据与连接
+自定义 GATT 服务由圆屏作为外设广播（`Glimpse`），App 作为中央设备连接。核心消息（详见 `shared/ble_protocol/include/moto/ble_protocol/ble_protocol.hpp`）：
 
-设备以 GATT peripheral 工作，iPhone 作为 central 连接。
-协议包含连接状态、心跳、导航快照、路线几何、路况、道路/建筑窗口、媒体状态和设备命令。
+| 消息 | 编号 | 方向 | 用途 |
+| --- | --- | --- | --- |
+| `NavigationSnapshot` | `0x10` | App → 屏 | 导航/巡航状态、速度（0.1 km/h）、航向、定位质量、显示页、转向与限速 |
+| `RouteGeometry` | `0x11` | App → 屏 | 路线折线 |
+| `MapScene` | `0x14` | App → 屏 | 周边道路/建筑几何与投影原点 `view_origin`；仅含新原点、无几何时为巡航轻量姿态帧 |
+| 天气 / 逐小时降水 | 独立消息 | App → 屏 | 天气与逐小时降水（兼容旧版协议） |
 
-传输层实现分片重组、CRC 校验、消息序号、会话隔离、控制命令 ACK 与超时重试。
-手机到圆屏的导航快照最高按 5 Hz 调度，位置和转向动画由终端进一步插值。
-配对采用加密 BLE 连接与 bonding；连接恢复仍在持续测试。
-心跳只发送当前应用会话的已用时间，不发送手机系统启动时长。
-GATT UUID、字节格式与黄金测试数据见[BLE 协议](shared/protocol/ble-navigation-v1.md)。
+`NavigationState` 新增 `Cruise = 6`：固件在 `Cruise` 下隐藏引导与路线，仅展示道路/建筑、车辆标记、速度徽标与 `CRUISE` 状态；`MapScene` 姿态帧只重锚投影原点、保留已加载底图。iOS 侧 `MotoBLEProtocolBridge.mm` 将字符串 `"cruise"` 映射为 `NavigationState::Cruise`。
 
-### 显示与流畅度
+---
 
-固件使用 PSRAM 绘图缓冲与直接 DMA，让 LVGL 绘制和 QSPI 传输衔接。
-CO5300 的 TE 信号用于帧首同步，地图、插值和渲染任务按 25 ms 的目标节拍协调。
-实际帧率、快速转向时的撕裂感和持续运行功耗，仍以实机测量与观察为准。
+## 数据源与隐私
 
-## 源码结构
+| 功能 | 数据源 | 说明 |
+| --- | --- | --- |
+| 路线（免费模式） | OSRM 公共实例 | 免 Key；**无实时路况** |
+| 地点搜索（免费模式） | OpenStreetMap / Photon | 免 Key |
+| 底图瓦片 | Protomaps / OpenStreetMap | 道路数据 © OpenStreetMap contributors |
+| 路线/地点（高德模式） | 高德 Web 服务 | 需自有 Key，仅保存在服务端 |
+| 天气与逐小时降水 | Open-Meteo | 免 Key；定位仅用于本地天气查询 |
+| 定位 | iPhone CoreLocation | 用于本机导航与巡航地图锚点；不上传轨迹到项目服务器 |
 
-```text
-platforms/ios       iPhone 定位、路线预览、BLE、Apple Music、在线 / 离线地图
-backend            Node.js 高德服务与 Protomaps 地图网关、缓存（Key 只在服务端）
-platforms/esp32     Waveshare 板级适配、BLE、QMI8658、显示与电源
-shared             共享导航核心、协议、LVGL UI、OSM 演示及地图数据
-platforms/web      LVGL / Wasm 调试外壳
-tests              C++ 原生测试
-scripts            Web 构建、字体与 OSM 地图工具
-```
+断网时 App 仍可使用内置的离线底图包；在线路线、搜索与周边街区底图需要手机联网。
 
-详见 [架构与数据边界](docs/ARCHITECTURE.md)、[测试方式](docs/TESTING.md)、
-[已知问题](docs/KNOWN_ISSUES.md)、[第三方许可证](THIRD_PARTY_NOTICES.md)。
+---
+
+## 故障排查
+
+| 现象 | 排查方向 |
+| --- | --- |
+| App「测试连接」失败 | 网关地址末尾需带 `/`；浏览器打开 `<网关>/healthz` 应见 `status: ok`；切换 WiFi/蜂窝网络；Pages 部署必须 `--no-bundle` |
+| 网关 503 | 多为 Pages 二次打包破坏了 `node:http`；重新用 `--no-bundle` 部署 `backend/pages-dist/` |
+| 圆屏显示 `CRUISE` 但无道路 | 首次进入新区域需等手机生成第一窗完整 `MapScene`；确认已配置网关且手机联网；之后姿态帧会恢复平滑 |
+| 巡航位置偶发跳动 | 姿态帧在完整场景生成期间自动暂停；若地图包为空会等待首个完整场景 |
+| 第 2 页速度偶尔卡住 | 已加入 4 秒定位超时看门狗，超时自动归零；确认 App 后台定位权限开启 |
+| 刷新天气后屏幕卡住 | 已通过 28 MHz QSPI + 显示健康自检自恢复修复；确保烧录的是本仓库固件 |
+| GitHub Actions 一直排队/被取消 | 属 GitHub 托管 macOS runner 容量问题（与代码无关）；只对该 run 点 `Re-run failed jobs`，或错峰/改用自托管 Mac |
+| BLE 连接不上 | 确认圆屏广播名 `Glimpse`、App 蓝牙权限与协议握手显示 `V1`；必要时重启圆屏并忘记蓝牙配对后重连 |
+
+---
 
 ## 开发与测试
 
-### 运行自动测试
-
-在仓库根目录执行：
-
 ```sh
+# C++ 原生测试
 cmake -S . -B build/native -DMOTO_BUILD_WEB=OFF -DMOTO_BUILD_TESTS=ON
 cmake --build build/native --parallel 4
 ctest --test-dir build/native --output-on-failure
 
-npm ci --prefix backend
-npm --prefix backend test
-swift test --package-path platforms/ios
+# 网关 Node.js 测试
+npm ci --prefix backend && npm --prefix backend test
 
-node scripts/generate_jinan_demo_fixture.mjs --check
-node scripts/offline_map/validate_jinan_sqlite.mjs
+# Web 预览（需 Emscripten）
+./scripts/build_web.sh
+python3 -m http.server 4173 --directory .
+# 浏览器打开 http://127.0.0.1:4173/platforms/web/shell/index.html?demo=1
 ```
 
-2026-09-16 本轮通过 9 组 C++ 原生测试、60 项后端测试、12 项 Swift 核心测试，
-并有 13 项 BLE 策略测试通过记录；演示夹具一致性与地图数据库完整性检查通过。
-这些结果验证代码和数据路径，不代表真实道路、长时间锁屏或续航验收完成。
-本轮范围见[近期更新](docs/UPDATES_2026-11-30.md)；首次公开快照的历史结果保留在
-[发布检查记录](docs/RELEASE_CHECKS.md)，提交后的检查结果见
-[GitHub Actions](https://github.com/mx3353672833-debug/moto-gps-waveshare/actions/workflows/checks.yml)。
+修改 BLE 协议时需同步更新两端实现与 golden fixture；修改地图数据时保留 OSM 来源、许可与署名。
 
-### 从哪里开始修改
+---
 
-| 想调整的内容 | 主要入口 |
-| --- | --- |
-| 圆屏布局、颜色、图标、状态动画 | `shared/nav_ui/src/moto_nav_ui.cpp` |
-| 地图投影与显示数据转换 | `shared/nav_presenter/src/moto_nav_presenter.cpp` |
-| 偏航、到达、定位有效期和路况刷新默认配置 | `shared/nav_core/nav_core.hpp` 中的 `NavCoreConfig` |
-| 手机搜索、历史记录、路线确认流程 | `platforms/ios/App/AppModel.swift`、`ContentView.swift` |
-| 全程路线地图与候选展示 | `platforms/ios/App/RouteOverviewMap.swift` |
-| BLE 握手、发送调度与恢复连接 | iOS 的 `ESP32BLECentral.swift` 与 ESP32 的 `ble_nav_transport_nimble.cpp` |
-| 当前窗口道路与建筑筛选 | `platforms/ios/App/Adapters/OfflineMap/` |
-| Apple Music 遥控 | `platforms/ios/App/Adapters/Media/AppleMusicRemoteController.swift` |
-| CO5300 显示、TE 同步与电源 | `platforms/esp32/main/board_port_waveshare_1_75c.cpp` |
-| 地图数据重建 | `scripts/offline_map/` |
+## 许可与署名
 
-修改协议时请同步更新两端实现和 golden fixture；修改地图时保留 OSM 来源、许可和署名。
-贡献流程见[CONTRIBUTING](CONTRIBUTING.md)。
-
-## 开发进度
-
-当前版本处于实机验证阶段，接下来重点回归：
-
-- iPhone 锁屏、切换网络和离开原环境后的 BLE 连接恢复。
-- 跨城候选路线生成，以及手机选中路线与圆屏显示的一致性。
-- 在线与离线地图切换、下载中断恢复，以及路况分段显示和过期状态。
-- 快速转向时的刷新连续性、TE 同步表现和持续帧率。
-- USB、电池及组合供电下的关机、唤醒、续航和温升。
-
-功能说明描述的是当前源码实现；最新发布与验证边界见[近期更新](docs/UPDATES_2026-11-30.md)，
-历史问题见[已知问题](docs/KNOWN_ISSUES.md)。提交问题时请附上板型、固件版本、iOS 版本、
-复现步骤与脱敏日志，便于区分定位、网关、协议和显示环节。
-
-## 使用许可与署名
-
-项目原创代码和设计素材使用 **[PolyForm Noncommercial 1.0.0](LICENSE.md)**。
-允许许可范围内的个人学习、研究、非商业使用和修改；分发源码、修改版、固件或 App
-时必须携带许可证及 [NOTICE](NOTICE) 中的作者声明，注明 **Maler X** 和本仓库来源。
-App 待机界面和 Web 状态页也提供可见署名入口。
-
-**仅限非商业使用。** 销售预装设备、收费分发固件、用于商业产品或收费服务等用途，
-须另行联系作者取得商业授权。具体授权范围以 LICENSE.md 正文为准。
-
-授权类型为 **source-available（公开源码、非商业授权）**。
-第三方库、字体和 OSM 数据分别遵循原许可证；地图服务须按服务商协议使用。
-
-© 2026 Maler X · 地图数据 © OpenStreetMap contributors（ODbL 1.0）。
-
-## Star History
-
-<a href="https://star-history.com/#mx3353672833-debug/moto-gps-waveshare&Date">
- <picture>
-   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=mx3353672833-debug/moto-gps-waveshare&type=Date&theme=dark" />
-   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=mx3353672833-debug/moto-gps-waveshare&type=Date" />
-   <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=mx3353672833-debug/moto-gps-waveshare&type=Date" />
- </picture>
-</a>
-
-## App Store 上架众筹
-
-用免费 Apple 账号签名安装 Glimpse，需要每 7 天刷新一次签名。iPhone 版通过 Apple 审核并上架后，就可以直接从 App Store 安装和更新，省去每周重新签名的步骤。
-
-**筹款目标：99 美元，用于支付首年的 [Apple Developer Program 会员费](https://developer.apple.com/programs/enroll/)。** 达到目标后，将注册开发者账号并准备 App Store 审核材料。
-
-**爱发电主页：[米昔](https://ifdian.net/a/maler)。** 创作者认证已通过。Glimpse 众筹发布后，这里会补上项目链接。
-
-想从 App Store 安装 Glimpse，欢迎在[上架讨论（#9）](https://github.com/mx3353672833-debug/moto-gps-waveshare/issues/9)留言或订阅进展。
+本项目基于上游开源项目 **Glimpse / moto-gps-waveshare** 二次开发，遵循 PolyForm Noncommercial 1.0.0 非商业许可。允许个人学习、研究、非商业使用与修改；分发源码、修改版、固件或 App 时必须携带 `LICENSE.md` 与 `NOTICE` 中的上游作者署名声明。第三方库、字体与地图数据分别遵循各自原许可证；OpenStreetMap 数据 © OpenStreetMap contributors（ODbL 1.0）。
