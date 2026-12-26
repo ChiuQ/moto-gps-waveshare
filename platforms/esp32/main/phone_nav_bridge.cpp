@@ -192,6 +192,7 @@ moto::nav::NavState map_state(moto::ble::NavigationState state) {
     case In::Navigating: return Out::Navigating;
     case In::Rerouting: return Out::Rerouting;
     case In::Arrived: return Out::Arrived;
+    case In::Cruise: return Out::Cruise;
   }
   return Out::Idle;
 }
@@ -216,6 +217,7 @@ moto::nav::DisplayPage map_page(moto::ble::DisplayPage page) {
     case In::Compass: return Out::Compass;
     case In::Music: return Out::Music;
     case In::Camera: return Out::Camera;
+    case In::Weather: return Out::Weather;
   }
   return Out::Navigation;
 }
@@ -226,6 +228,7 @@ moto::ble::DisplayPage map_page(moto_ui_page_t page) {
     case MOTO_UI_PAGE_COMPASS: return moto::ble::DisplayPage::Compass;
     case MOTO_UI_PAGE_MUSIC: return moto::ble::DisplayPage::Music;
     case MOTO_UI_PAGE_CAMERA: return moto::ble::DisplayPage::Camera;
+    case MOTO_UI_PAGE_WEATHER: return moto::ble::DisplayPage::Weather;
     case MOTO_UI_PAGE_NAVIGATION:
     case MOTO_UI_PAGE_COUNT:
     default: return moto::ble::DisplayPage::Navigation;
@@ -295,6 +298,8 @@ void PhoneNavBridge::install_ui_callbacks() {
   moto_nav_ui_set_music_command_callback(music_command, this);
   moto_nav_ui_set_camera_command_callback(camera_command, this);
   moto_nav_ui_set_demo_change_callback(demo_changed, this);
+  moto_nav_ui_set_brightness_callback(brightness_changed, this);
+  moto_nav_ui_set_brightness(brightness_percent_);
 }
 
 bool PhoneNavBridge::start_renderer() {
@@ -303,7 +308,7 @@ bool PhoneNavBridge::start_renderer() {
     return true;
   }
   TaskHandle_t created = nullptr;
-  if (xTaskCreate(render_task, "moto_ui_render", 8'192, this, 2,
+  if (xTaskCreate(render_task, "moto_ui_render", 16'384, this, 2,
                   &created) != pdPASS) {
     ESP_LOGE(kTag, "could not start coalescing UI renderer");
     return false;
@@ -312,6 +317,14 @@ bool PhoneNavBridge::start_renderer() {
   // Also covers a render request submitted between task creation and handle
   // publication.
   xTaskNotifyGive(created);
+  TaskHandle_t command_handle = nullptr;
+  if (xTaskCreate(command_task, "moto_ui_cmd", 8'192, this, 1,
+                  &command_handle) != pdPASS) {
+    ESP_LOGE(kTag, "could not start deferred UI command sender");
+    return false;
+  }
+  command_task_handle_.store(command_handle, std::memory_order_release);
+  xTaskNotifyGive(command_handle);
 #endif
   return true;
 }
@@ -342,6 +355,9 @@ void PhoneNavBridge::on_link_state(bool active) {
       artwork_rows_ = 0;
       artwork_.clear();
       page_selected_ms_ = 0;
+      phone_echoed_page_ = moto::ble::DisplayPage::Navigation;
+      local_selected_page_ =
+          static_cast<moto_ui_page_t>(phone_snapshot.display_page);
       display_page_order_negotiated_ = false;
       map_browse_negotiated_ = false;
       phone_snapshot.network = moto::nav::NetworkState::Offline;
@@ -638,6 +654,10 @@ moto::ble::AckStatus PhoneNavBridge::on_message(
             camera_received_ms_ = monotonic_ms();
           }
           request_render(RenderCamera);
+        } else if constexpr (std::is_same_v<T, moto::ble::WeatherSnapshot>) {
+          consume_weather(value);
+        } else if constexpr (std::is_same_v<T, moto::ble::WeatherPrecipitation>) {
+          consume_weather_precipitation(value);
         } else if constexpr (std::is_same_v<T, moto::ble::MapScene>) {
           return consume_map_scene(value);
         } else if constexpr (std::is_same_v<T, moto::ble::Ack>) {
@@ -650,6 +670,41 @@ moto::ble::AckStatus PhoneNavBridge::on_message(
         return moto::ble::AckStatus::Ok;
       },
       decoded.value);
+}
+
+void PhoneNavBridge::accumulate_drive_locked(
+    const moto::nav::NavSnapshot& snapshot) {
+  // Integrate on every 5 Hz NavigationSnapshot rather than inside the
+  // coalescing LVGL renderer. At ~10 fps display throughput, doing this in
+  // render_pending() discarded most speed samples and could bias trip distance
+  // by hundreds of metres over a ride. Trapezoidal integration removes the
+  // remaining acceleration/deceleration phase error.
+  const double speed_mps =
+      (snapshot.has_usable_fix && !snapshot.gnss_stale &&
+       std::isfinite(snapshot.speed_mps))
+          ? std::max(0.0, static_cast<double>(snapshot.speed_mps))
+          : 0.0;
+  if (last_drive_sample_ms_ != 0 && snapshot.now_ms > last_drive_sample_ms_) {
+    const double dt =
+        static_cast<double>(snapshot.now_ms - last_drive_sample_ms_) / 1000.0;
+    // Long gaps are ignored so a disconnected phone cannot extrapolate speed.
+    if (dt <= 10.0) {
+      double average_speed_mps = 0.0;
+      if (speed_mps > 0.05) {
+        average_speed_mps =
+            (has_last_drive_speed_ && last_drive_speed_mps_ > 0.05)
+                ? 0.5 * (last_drive_speed_mps_ + speed_mps)
+                : speed_mps;
+      }
+      if (average_speed_mps > 0.05) {
+        drive_distance_m_ += average_speed_mps * dt;
+        drive_moving_s_ += dt;
+      }
+    }
+  }
+  last_drive_sample_ms_ = snapshot.now_ms;
+  last_drive_speed_mps_ = speed_mps;
+  has_last_drive_speed_ = true;
 }
 
 void PhoneNavBridge::consume_navigation(
@@ -688,9 +743,18 @@ void PhoneNavBridge::consume_navigation(
     phone_snapshot.network = map_network(input.network);
     const auto incoming_page = map_page(input.display_page);
     // A navigation snapshot can already be in flight when a glove swipe
-    // selects a page. Let the phone observe PageSelected before echoing it.
-    if (incoming_page == phone_snapshot.display_page) page_selected_ms_ = 0;
-    if (!page_selected_ms_ || monotonic_ms() - page_selected_ms_ > 1800U) {
+    // selects a page. Wait until the phone echoes the new page instead of
+    // pulling the display back after a fixed 1.8 s timeout, which made rapid
+    // page switching during navigation jump back and feel stuck. A genuinely
+    // new page chosen on the phone is still accepted immediately.
+    if (page_selected_ms_ != 0 &&
+        (input.display_page == map_page(local_selected_page_) ||
+         input.display_page != phone_echoed_page_ ||
+         monotonic_ms() - page_selected_ms_ > 6'000U)) {
+      page_selected_ms_ = 0;
+    }
+    phone_echoed_page_ = input.display_page;
+    if (page_selected_ms_ == 0) {
       phone_snapshot.display_page = incoming_page;
     }
     phone_snapshot.has_destination = has_flag(
@@ -766,6 +830,14 @@ void PhoneNavBridge::consume_navigation(
     } else {
       apply_geometry_locked(phone_snapshot);
     }
+    // Keep the MapScene projection active in cruise mode without ever
+    // enabling route polyline rendering (route_view_point_count stays 0).
+    if (phone_snapshot.state == moto::nav::NavState::Cruise &&
+        phone_snapshot.map_scene_revision != 0) {
+      phone_snapshot.route_view_point_count = 0;
+      phone_snapshot.has_route_view = true;
+    }
+    accumulate_drive_locked(phone_snapshot);
   }
   present_navigation();
 }
@@ -933,6 +1005,21 @@ moto::ble::AckStatus PhoneNavBridge::consume_map_scene(
       return moto::ble::AckStatus::Duplicate;
     }
 
+    // Cruise-only lightweight pose update: the phone sends a compact MapScene
+    // carrying the current GCJ-02 origin and no geometry to re-anchor the
+    // rider-centred projection smoothly without retransmitting the whole
+    // street/building window. Keep the last complete scene intact.
+    if (target.state == moto::nav::NavState::Cruise &&
+        input.roads.empty() && input.buildings.empty() &&
+        target.has_road_context) {
+      target.route_view_origin = {
+          static_cast<double>(input.view_origin.latitude_e6) / 1'000'000.0,
+          static_cast<double>(input.view_origin.longitude_e6) / 1'000'000.0,
+      };
+      target.route_view_point_count = 0;
+      target.has_route_view = true;
+      target.map_scene_revision = input.scene_revision;
+    } else {
     // The decoder has already validated every class, point count and GCJ-02
     // coordinate. Populate hidden storage first and publish counts/flags last,
     // so observers under state_mutex_ see either the old complete scene or the
@@ -982,6 +1069,17 @@ moto::ble::AckStatus PhoneNavBridge::consume_map_scene(
         static_cast<std::uint8_t>(next_building);
     target.has_building_context = next_building > 0;
     target.map_scene_revision = input.scene_revision;
+    // In cruise mode there is no RouteGeometry frame, so the MapScene window
+    // itself anchors the rider-centred projection for roads and buildings.
+    if (target.state == moto::nav::NavState::Cruise) {
+      target.route_view_origin = {
+          static_cast<double>(input.view_origin.latitude_e6) / 1'000'000.0,
+          static_cast<double>(input.view_origin.longitude_e6) / 1'000'000.0,
+      };
+      target.route_view_point_count = 0;
+      target.has_route_view = true;
+    }
+    }
   }
   ESP_LOGI(kTag,
            "map scene committed: revision=%lu roads=%u/%u buildings=%u/%u",
@@ -1051,11 +1149,13 @@ void PhoneNavBridge::render_pending() {
   const bool camera = (requested & RenderCamera) != 0U;
   const bool artwork = (requested & RenderArtwork) != 0U;
   const bool settings = (requested & RenderSettings) != 0U;
+  const bool weather = (requested & RenderWeather) != 0U;
   std::uint8_t brightness = 0;
   {
     const std::lock_guard<std::mutex> lock(state_mutex_);
     if (navigation || motion) {
       render_snapshot_ = snapshot_;
+      presenter_.set_drive_totals(drive_distance_m_, drive_moving_s_);
     }
     if (navigation) {
       render_phone_connection_ = ui_phone_connection_;
@@ -1071,6 +1171,10 @@ void PhoneNavBridge::render_pending() {
     }
     if (camera) {
       render_camera_state_ = camera_state_;
+    }
+    if (weather) {
+      render_weather_state_ = weather_state_;
+      render_weather_precipitation_state_ = weather_precipitation_state_;
     }
   }
 
@@ -1104,8 +1208,12 @@ void PhoneNavBridge::render_pending() {
   } else if (motion) {
     moto_nav_ui_set_motion_state(&presenter_.ui_state());
   }
-  if (settings && board_port_set_brightness(brightness) != ESP_OK) {
-    ESP_LOGW(kTag, "Panel brightness update failed");
+  if (settings) {
+    // Keep the music-page dial in sync with the phone's brightness setting.
+    moto_nav_ui_set_brightness(brightness);
+    if (board_port_set_brightness(brightness) != ESP_OK) {
+      ESP_LOGW(kTag, "Panel brightness update failed");
+    }
   }
   if (media) {
     moto_music_state_t state{};
@@ -1123,6 +1231,39 @@ void PhoneNavBridge::render_pending() {
     moto_nav_ui_set_music_state(&state);
   }
   if (artwork) moto_nav_ui_set_artwork(render_artwork_.empty() ? nullptr : render_artwork_.data());
+  if (weather) {
+    const auto& value = render_weather_state_;
+    moto_ui_weather_t state{};
+    state.temperature_c = value.temperature_c;
+    state.icon = value.icon;
+    state.aqi = value.aqi;
+    state.humidity = value.humidity;
+    state.wind_kph = value.wind_kph;
+    state.hour_count = static_cast<std::uint8_t>(
+        std::min<std::size_t>(value.hours.size(), 5U));
+    for (std::size_t i = 0; i < 5; ++i) {
+      state.hour_precipitation_10mm[i] = 0xFFU;
+      state.hour_precipitation_probability[i] = 0xFFU;
+    }
+    for (std::size_t i = 0; i < state.hour_count; ++i) {
+      state.hour[i] = value.hours[i].hour;
+      state.hour_temperature_c[i] = value.hours[i].temperature_c;
+      state.hour_icon[i] = value.hours[i].icon;
+      // Precipitation arrives in its own optional frame. Match by hour so it
+      // works even if the two feeds are refreshed at different times.
+      for (const auto& rain : render_weather_precipitation_state_.hours) {
+        if (rain.hour == state.hour[i]) {
+          state.hour_precipitation_10mm[i] = rain.precipitation_10mm;
+          state.hour_precipitation_probability[i] = rain.probability;
+          break;
+        }
+      }
+    }
+    state.place = value.place.c_str();
+    state.condition = value.condition.c_str();
+    state.updated_at_ms = monotonic_ms();
+    moto_nav_ui_set_weather(&state);
+  }
   if (camera) {
     const auto& value = render_camera_state_;
     const moto_camera_state_t state = {
@@ -1148,16 +1289,70 @@ void PhoneNavBridge::run_renderer() {
     render_pending();
   }
 }
+
+void PhoneNavBridge::command_task(void* context) {
+  static_cast<PhoneNavBridge*>(context)->run_command_sender();
+}
+
+void PhoneNavBridge::run_command_sender() {
+  while (true) {
+    ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+    // Send outside the LVGL input callback and outside the render task: a
+    // congested BLE TX mutex can wait up to 500 ms without freezing swipes.
+    while (true) {
+      moto::ble::DeviceCommand command{};
+      {
+        const std::lock_guard<std::mutex> lock(command_mutex_);
+        if (pending_command_count_ == 0) break;
+        command = pending_commands_[0];
+        --pending_command_count_;
+        for (std::uint8_t i = 0; i < pending_command_count_; ++i) {
+          pending_commands_[i] = pending_commands_[i + 1U];
+        }
+      }
+      send_device_command(command);
+    }
+  }
+}
 #endif
+
+void PhoneNavBridge::queue_device_command(moto::ble::DeviceCommand command) {
+#ifdef ESP_PLATFORM
+  {
+    const std::lock_guard<std::mutex> lock(command_mutex_);
+    if (pending_command_count_ == pending_commands_.size()) {
+      // Drop the oldest stale command (e.g. rapid page swipes) rather than
+      // blocking the touch handler.
+      for (std::size_t i = 1; i < pending_commands_.size(); ++i) {
+        pending_commands_[i - 1] = pending_commands_[i];
+      }
+      --pending_command_count_;
+    }
+    pending_commands_[pending_command_count_++] = command;
+  }
+  const TaskHandle_t task = command_task_handle_.load(std::memory_order_acquire);
+  if (task != nullptr) {
+    xTaskNotifyGive(task);
+  }
+#else
+  send_device_command(command);
+#endif
+}
 
 void PhoneNavBridge::page_changed(moto_ui_page_t page, void* context) {
   auto* self = static_cast<PhoneNavBridge*>(context);
   {
     const std::lock_guard<std::mutex> lock(self->state_mutex_);
     self->snapshot_.display_page = map_nav_page(page);
+    self->local_selected_page_ = page;
     self->page_selected_ms_ = monotonic_ms();
   }
-  self->present_navigation();
+  // show_page() in the LVGL input callback has already switched and
+  // invalidated the new page. Requesting a full RenderNavigation here would
+  // re-project hundreds of map points and issue a second full-screen
+  // invalidate on the very same frame (~100 ms on this panel), which is what
+  // made rapid 1 <-> 2 swipes feel stuck. Regular 5 Hz snapshots and 40 Hz
+  // motion frames keep the visible page current without that extra work.
   self->send_page_command(page);
 }
 
@@ -1173,18 +1368,48 @@ bool PhoneNavBridge::camera_command(bool recording, std::uint32_t token,
                            : moto::ble::DeviceCommandKind::CameraStopRecording;
   command.page = moto::ble::DisplayPage::Camera;
   command.camera_token = token;
-  return static_cast<PhoneNavBridge*>(context)->send_device_command(command);
+  static_cast<PhoneNavBridge*>(context)->queue_device_command(command);
+  return true;
 }
 
 void PhoneNavBridge::demo_changed(uint8_t enabled, void* context) {
   static_cast<PhoneNavBridge*>(context)->set_demo_active(enabled != 0U);
 }
 
+void PhoneNavBridge::brightness_changed(uint8_t percent, void* context) {
+  auto* self = static_cast<PhoneNavBridge*>(context);
+  if (self == nullptr) return;
+  percent = static_cast<std::uint8_t>(std::min<int>(100, std::max<int>(5, percent)));
+  self->brightness_percent_ = percent;
+  if (board_port_set_brightness(percent) != ESP_OK) {
+    ESP_LOGW(kTag, "Local brightness update failed");
+  }
+}
+
+void PhoneNavBridge::consume_weather(const moto::ble::WeatherSnapshot& input) {
+  {
+    const std::lock_guard<std::mutex> lock(state_mutex_);
+    if (!link_active_) return;
+    weather_state_ = input;
+  }
+  request_render(RenderWeather);
+}
+
+void PhoneNavBridge::consume_weather_precipitation(
+    const moto::ble::WeatherPrecipitation& input) {
+  {
+    const std::lock_guard<std::mutex> lock(state_mutex_);
+    if (!link_active_) return;
+    weather_precipitation_state_ = input;
+  }
+  request_render(RenderWeather);
+}
+
 void PhoneNavBridge::send_page_command(moto_ui_page_t page) {
   moto::ble::DeviceCommand command;
   command.kind = moto::ble::DeviceCommandKind::PageSelected;
   command.page = map_page(page);
-  send_device_command(command);
+  queue_device_command(command);
 }
 
 void PhoneNavBridge::send_music_command(moto_music_command_t command) {
@@ -1204,7 +1429,7 @@ void PhoneNavBridge::send_music_command(moto_music_command_t command) {
       break;
   }
   output.page = moto::ble::DisplayPage::Music;
-  send_device_command(output);
+  queue_device_command(output);
 }
 
 bool PhoneNavBridge::map_focus_changed(bool browsing, std::int32_t latitude_e6,

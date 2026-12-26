@@ -307,31 +307,13 @@ void project_building_context(const NavSnapshot& snapshot,
 
 NavPresenter::NavPresenter() { update(NavSnapshot{}); }
 
-void NavPresenter::update_drive_average(const NavSnapshot& snapshot) {
-  // Power-cycle average: accumulate across both cruise and active navigation
-  // for the whole time the device is on. NavPresenter is constructed on boot,
-  // so these members naturally reset to zero after every power-off/restart.
-  // No mode transition or BLE reconnect clears the running average.
-  const double speed_mps =
-      (snapshot.has_usable_fix && !snapshot.gnss_stale &&
-       std::isfinite(snapshot.speed_mps))
-          ? std::max(0.0, static_cast<double>(snapshot.speed_mps))
-          : 0.0;
-  if (last_drive_sample_ms_ != 0 && snapshot.now_ms > last_drive_sample_ms_) {
-    const double dt =
-        static_cast<double>(snapshot.now_ms - last_drive_sample_ms_) / 1000.0;
-    // Zero (or sub-0.2 km/h GPS jitter) pauses the average automatically.
-    // Long gaps are ignored so a disconnected phone cannot extrapolate speed.
-    if (dt <= 10.0 && speed_mps > 0.05) {
-      drive_distance_m_ += speed_mps * dt;
-      drive_moving_s_ += dt;
-    }
-  }
-  last_drive_sample_ms_ = snapshot.now_ms;
+void NavPresenter::set_drive_totals(double distance_m,
+                                    double moving_s) noexcept {
+  drive_distance_m_ = std::max(0.0, distance_m);
+  drive_moving_s_ = std::max(0.0, moving_s);
 }
 
 void NavPresenter::update(const NavSnapshot& snapshot) {
-  update_drive_average(snapshot);
   road_name_.clear();
   next_road_name_.clear();
   instruction_.clear();

@@ -61,6 +61,7 @@ class PhoneNavBridge {
   static void music_command(moto_music_command_t command, void* context);
   static bool camera_command(bool recording, std::uint32_t token, void* context);
   static void demo_changed(uint8_t enabled, void* context);
+  static void brightness_changed(uint8_t percent, void* context);
 
   void consume_navigation(const moto::ble::NavigationSnapshot& input);
   moto::ble::AckStatus consume_geometry(
@@ -69,6 +70,12 @@ class PhoneNavBridge {
   moto::ble::AckStatus consume_artwork(const moto::ble::MediaArtwork& input);
   void consume_media(const moto::ble::MediaState& input);
   moto::ble::AckStatus consume_map_scene(const moto::ble::MapScene& input);
+  void consume_weather(const moto::ble::WeatherSnapshot& input);
+  void consume_weather_precipitation(
+      const moto::ble::WeatherPrecipitation& input);
+  // Requires state_mutex_. Integrates every incoming speed report (trapezoidal
+  // rule) before LVGL render coalescing can discard intermediate snapshots.
+  void accumulate_drive_locked(const moto::nav::NavSnapshot& snapshot);
   // Requires state_mutex_. This helper never calls LVGL or the BLE sender.
   void apply_geometry_locked(moto::nav::NavSnapshot& target);
   moto::nav::NavSnapshot& phone_snapshot_locked() noexcept;
@@ -79,7 +86,10 @@ class PhoneNavBridge {
 #ifdef ESP_PLATFORM
   static void render_task(void* context);
   void run_renderer();
+  static void command_task(void* context);
+  void run_command_sender();
 #endif
+  void queue_device_command(moto::ble::DeviceCommand command);
   void send_page_command(moto_ui_page_t page);
   void send_music_command(moto_music_command_t command);
   bool send_device_command(moto::ble::DeviceCommand command);
@@ -111,6 +121,10 @@ class PhoneNavBridge {
   moto::ble::MediaState render_media_state_{};
   moto::ble::ActionCameraState camera_state_{};
   moto::ble::ActionCameraState render_camera_state_{};
+  moto::ble::WeatherSnapshot weather_state_{};
+  moto::ble::WeatherSnapshot render_weather_state_{};
+  moto::ble::WeatherPrecipitation weather_precipitation_state_{};
+  moto::ble::WeatherPrecipitation render_weather_precipitation_state_{};
   std::uint64_t camera_received_ms_ = 0;
   bool camera_negotiated_ = false;
   bool music_page_enabled_ = false;
@@ -120,11 +134,27 @@ class PhoneNavBridge {
   bool pre_recording_negotiated_ = false;
   bool has_extended_order_ = false;
   bool render_extended_order_ = false;
-  std::uint8_t brightness_percent_ = 100;
+  // Written from the LVGL input callback, read by the render task.
+  std::atomic<std::uint8_t> brightness_percent_{100};
   std::uint16_t extended_order_ = 0;
   std::uint64_t artwork_rows_ = 0;
   moto::ble::Bytes artwork_staging_, artwork_, render_artwork_;
+  // Power-cycle drive distance/moving-time accumulator, owned by BLE RX under
+  // state_mutex_ and copied into NavPresenter by the render task.
+  double drive_distance_m_ = 0.0;
+  double drive_moving_s_ = 0.0;
+  double last_drive_speed_mps_ = 0.0;
+  std::uint64_t last_drive_sample_ms_ = 0;
+  bool has_last_drive_speed_ = false;
   std::uint64_t page_selected_ms_ = 0;
+  moto_ui_page_t local_selected_page_ = MOTO_UI_PAGE_NAVIGATION;
+  moto::ble::DisplayPage phone_echoed_page_ =
+      moto::ble::DisplayPage::Navigation;
+  // UI-originated BLE commands are sent by a dedicated low-priority task so
+  // an LVGL touch callback never blocks on the BLE TX mutex (up to 500 ms).
+  std::mutex command_mutex_;
+  std::array<moto::ble::DeviceCommand, 8> pending_commands_{};
+  std::uint8_t pending_command_count_ = 0;
   bool display_page_order_negotiated_ = false;
   bool map_browse_negotiated_ = false;
   std::uint8_t page_order_ = moto::ble::kDefaultDisplayPageOrder;
@@ -139,10 +169,12 @@ class PhoneNavBridge {
     RenderCamera = 1U << 3U,
     RenderSettings = 1U << 4U,
     RenderArtwork = 1U << 5U,
+    RenderWeather = 1U << 6U,
   };
   std::atomic<std::uint32_t> pending_render_flags_{0};
 #ifdef ESP_PLATFORM
   std::atomic<TaskHandle_t> render_task_handle_{nullptr};
+  std::atomic<TaskHandle_t> command_task_handle_{nullptr};
 #endif
   MotionHeadingFusion heading_fusion_;
   std::uint64_t last_motion_present_ms_ = 0;

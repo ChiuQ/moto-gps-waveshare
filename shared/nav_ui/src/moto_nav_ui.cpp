@@ -227,6 +227,7 @@ struct Ui {
     lv_obj_t *cruise_avg_value = nullptr;
     lv_obj_t *speed_ticks[kSpeedTickCount]{};
     lv_point_precise_t speed_tick_points[kSpeedTickCount][2]{};
+    std::uint32_t speed_tick_mask = 0xFFFFFFFFU;
 
     lv_obj_t *compass_heading = nullptr;
     lv_obj_t *compass_cardinal = nullptr;
@@ -299,6 +300,7 @@ void reset_ui_state() {
     ui.nav_route_identity = ~std::uint32_t{0};
     ui.nav_road_scene_revision = ~std::uint32_t{0};
     ui.nav_building_scene_revision = ~std::uint32_t{0};
+    ui.speed_tick_mask = 0xFFFFFFFFU;
 }
 
 lv_obj_t *make_layer(lv_obj_t *parent) {
@@ -854,11 +856,14 @@ void map_touch_event(lv_event_t *event) {
     const auto elapsed = lv_tick_elaps(ui.touch_started_ms);
     ui.map_activity_ms = lv_tick_get();
     if(ui.map_gesture == MapGesture::Pending) {
-        // Defer a horizontal drag briefly so a glove swipe can commit the page
-        // without first shifting the map. The lower HUD also accepts slow swipes.
+        // Any clearly horizontal swipe commits the page immediately, at any
+        // speed and anywhere on the map. The old 500 ms / lower-HUD gate made
+        // slower glove swipes on the upper map fall through to Pan, so a left/
+        // right swipe sometimes did not change pages at all and felt stuck.
+        // Vertical or diagonal drags still pan, and long-press still zooms or
+        // rotates the map.
         const bool horizontal = ax > ay * 1.4F;
-        const bool page_swipe = horizontal && ax >= px(42) &&
-                                (elapsed <= 500 || ui.touch_start.y >= px(260));
+        const bool page_swipe = horizontal && ax >= px(42);
         if(page_swipe) {
             ui.map_owns_touch = ui.tap_pending = false;
             step_page(dx < 0, indev);
@@ -1891,11 +1896,20 @@ void update_speedometer(const moto_ui_state_t *state) {
     std::snprintf(value, sizeof(value), "%u.%u", deci_kph / 10U, deci_kph % 10U);
     if(std::strcmp(lv_label_get_text(ui.speed_value), value))
         lv_label_set_text(ui.speed_value, value);
-    lv_obj_align(ui.speed_value, LV_ALIGN_CENTER, 0, px(-10));
+    // speed_value was aligned once at creation; repeating lv_obj_align() on
+    // every snapshot invalidates the label even when nothing moved.
     lv_arc_set_value(ui.speed_arc, std::min<int>(160, state->speed_kph));
+    std::uint32_t tick_mask = 0;
     for(int i = 0; i < kSpeedTickCount; ++i) {
-        const bool active = state->speed_kph >= static_cast<unsigned>(i * 10);
-        lv_obj_set_style_line_color(ui.speed_ticks[i], active ? kWhite : kGraphite, 0);
+        if(state->speed_kph >= static_cast<unsigned>(i * 10))
+            tick_mask |= (1U << i);
+    }
+    if(tick_mask != ui.speed_tick_mask) {
+        ui.speed_tick_mask = tick_mask;
+        for(int i = 0; i < kSpeedTickCount; ++i) {
+            const bool active = (tick_mask & (1U << i)) != 0;
+            lv_obj_set_style_line_color(ui.speed_ticks[i], active ? kWhite : kGraphite, 0);
+        }
     }
     if(ui.cruise_dist_value) {
         const unsigned dist_deci = static_cast<unsigned>(state->drive_distance_deci_km);

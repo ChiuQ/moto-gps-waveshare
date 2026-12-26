@@ -19,6 +19,9 @@ class NavPresenter {
   NavPresenter& operator=(NavPresenter&&) = delete;
 
   void update(const NavSnapshot& snapshot);
+  // Distance and moving-time totals are integrated on every incoming speed
+  // report by the bridge so LVGL render coalescing cannot drop samples.
+  void set_drive_totals(double distance_m, double moving_s) noexcept;
   [[nodiscard]] const moto_ui_state_t& ui_state() const;
 
   // Applies the last mapped state to the platform-independent LVGL UI API.
@@ -26,14 +29,11 @@ class NavPresenter {
   void apply_to_lvgl() const;
 
  private:
-  void update_drive_average(const NavSnapshot& snapshot);
-
   std::string road_name_;
   std::string next_road_name_;
   std::string instruction_;
   double drive_distance_m_ = 0.0;
   double drive_moving_s_ = 0.0;
-  std::uint64_t last_drive_sample_ms_ = 0;
   moto_ui_state_t ui_state_{};
 };
 
