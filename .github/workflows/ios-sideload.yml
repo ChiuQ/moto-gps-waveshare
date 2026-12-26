@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   ios:
-    runs-on: macos-15-intel
+    runs-on: macos-15
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -24,6 +24,7 @@ jobs:
           persist-credentials: false
       - name: Prepare Xcode project
         run: |
+          export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
           command -v xcodegen || brew install xcodegen
           xcodebuild -version
           xcodegen generate --spec platforms/ios/project.yml
