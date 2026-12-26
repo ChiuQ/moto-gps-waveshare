@@ -47,6 +47,7 @@ moto::ble::NavigationState NavigationStateFromName(NSString *name) {
   if ([name isEqualToString:@"navigating"]) return moto::ble::NavigationState::Navigating;
   if ([name isEqualToString:@"rerouting"]) return moto::ble::NavigationState::Rerouting;
   if ([name isEqualToString:@"arrived"]) return moto::ble::NavigationState::Arrived;
+  if ([name isEqualToString:@"cruise"]) return moto::ble::NavigationState::Cruise;
   return moto::ble::NavigationState::Idle;
 }
 

@@ -217,7 +217,7 @@ bool valid_ack_status(AckStatus status) {
 }
 
 bool valid_navigation_state(NavigationState state) {
-  return enum_at_most(state, NavigationState::Arrived);
+  return enum_at_most(state, NavigationState::Cruise);
 }
 
 bool valid_maneuver(Maneuver maneuver) {

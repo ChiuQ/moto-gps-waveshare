@@ -256,6 +256,11 @@ final class ESP32BLECentral: NSObject {
     private var codec: MotoBLEProtocolCodec?
     private var handshake: BLEHandshakeGate?
     private var pendingNavigationState: MotoNavCoreSnapshot?
+    /// Cruise mode runs with no NavCore session. Retain the newest cruise
+    /// snapshot so a reconnect or a quiet GNSS period still restores speed
+    /// and the CRUISE navigation state on the round display.
+    private var pendingCruiseInput: MotoBLENavigationSnapshotInput?
+    private var latestCruiseInput: MotoBLENavigationSnapshotInput?
     private var pendingMediaState: PhoneMediaState?
     private var artworkRow = 0
     private var artworkTask: Task<Void, Never>?
@@ -344,7 +349,44 @@ final class ESP32BLECentral: NSObject {
     }
 
     func sendNavigationSnapshot(_ state: MotoNavCoreSnapshot) {
+        pendingCruiseInput = nil
+        latestCruiseInput = nil
         pendingNavigationState = state
+        scheduleNavigationTransmit()
+    }
+
+    /// Sends the no-destination cruise snapshot: carries live speed and fix
+    /// for the speed page, and puts the navigation page into CRUISE mode with
+    /// MapScene roads but no route polyline.
+    func sendCruiseSnapshot(
+        speedMPS: Double,
+        headingDeg: Double,
+        horizontalAccuracyM: Double,
+        hasFix: Bool,
+        displayPageName: String
+    ) {
+        let input = MotoBLENavigationSnapshotInput()
+        input.stateName = "cruise"
+        input.networkName = "offline"
+        input.displayPageName = displayPageName
+        input.maneuverName = "unknown"
+        input.trafficName = "unknown"
+        input.roadName = ""
+        input.instructionText = ""
+        input.hasFix = hasFix
+        input.speedDeciKPH = UInt16(clamping: Int((max(0, speedMPS) * 36).rounded()))
+        input.accuracyDecimeters = UInt16(clamping: Int((max(0, horizontalAccuracyM) * 10).rounded()))
+        if headingDeg.isFinite {
+            let normalized = headingDeg.truncatingRemainder(dividingBy: 360) + (headingDeg < 0 ? 360 : 0)
+            input.headingCentiDegrees = UInt16(clamping: Int((normalized * 100).rounded()))
+        }
+        queueCruiseSnapshot(input)
+    }
+
+    private func queueCruiseSnapshot(_ input: MotoBLENavigationSnapshotInput) {
+        pendingNavigationState = nil
+        pendingCruiseInput = input
+        latestCruiseInput = input
         scheduleNavigationTransmit()
     }
 
@@ -661,6 +703,8 @@ final class ESP32BLECentral: NSObject {
                 startHeartbeat()
                 if let pendingNavigationState {
                     sendNavigationSnapshot(pendingNavigationState)
+                } else if let latestCruiseInput {
+                    queueCruiseSnapshot(latestCruiseInput)
                 }
                 flushPendingMediaState()
                 flushActionCameraState()
@@ -884,7 +928,7 @@ final class ESP32BLECentral: NSObject {
     private func scheduleNavigationTransmit() {
         guard protocolReady,
               codec != nil,
-              pendingNavigationState != nil,
+              pendingNavigationState != nil || pendingCruiseInput != nil,
               navigationTransmitTask == nil
         else { return }
 
@@ -906,37 +950,52 @@ final class ESP32BLECentral: NSObject {
     }
 
     private func flushPendingNavigationState() {
-        guard protocolReady,
-              let codec,
-              let state = pendingNavigationState
-        else { return }
+        guard protocolReady, let codec else { return }
 
-        // Take the newest immutable NavCore snapshot. Any update published
-        // while encoding runs will become the next coalesced transmission.
+        // Take the newest immutable snapshot. Any update published while
+        // encoding runs will become the next coalesced transmission.
+        let state = pendingNavigationState
+        let cruiseInput = state == nil ? pendingCruiseInput : nil
+        guard state != nil || cruiseInput != nil else { return }
         pendingNavigationState = nil
-        let geometrySignature = Self.routeGeometrySignature(for: state)
+        pendingCruiseInput = nil
+        let geometrySignature: RouteGeometrySignature? = state.flatMap {
+            Self.routeGeometrySignature(for: $0)
+        }
+        let inputForCruise = cruiseInput
         do {
             // NavigationSnapshot is at most 211 bytes in v1, hence at most two
             // 182-byte GATT values. Use that conservative upper bound before
             // touching the stateful codec so queue-reset recovery does not
             // require encoding the snapshot first and consuming its sequence.
+            let hasGeometry = geometrySignature != nil
+            let geometryChanged = hasGeometry && geometrySignature != lastRouteGeometrySignature
             let geometryRequired = BLEOutboundBatch.requiresGeometry(
-                hasGeometry: geometrySignature != nil,
-                geometryChanged: geometrySignature != lastRouteGeometrySignature,
+                hasGeometry: hasGeometry,
+                geometryChanged: geometryChanged,
                 pendingFrameCount: outboundFrames.count,
                 snapshotFrameCount: 2
             )
             let frames = try BLEOutboundBatch.encodeNavigation(
                 geometryRequired: geometryRequired,
-                encodeGeometry: { try codec.encodeRouteGeometry(from: state) },
+                encodeGeometry: {
+                    guard let state else { return [] }
+                    return try codec.encodeRouteGeometry(from: state)
+                },
                 encodeSnapshot: {
-                    try codec.encodeNavigationSnapshot(
-                        makeSnapshotInput(state, codec: codec)
-                    )
+                    if let state {
+                        return try codec.encodeNavigationSnapshot(
+                            makeSnapshotInput(state, codec: codec)
+                        )
+                    }
+                    if let cruise = inputForCruise {
+                        return try codec.encodeNavigationSnapshot(cruise)
+                    }
+                    return []
                 }
             )
             let didResetQueue = try send(frames)
-            if geometrySignature == nil || geometryRequired || !didResetQueue {
+            if !hasGeometry || geometryRequired || !didResetQueue {
                 lastRouteGeometrySignature = geometrySignature
             } else {
                 // Defensive fallback if batching rules change: never claim a
@@ -947,14 +1006,16 @@ final class ESP32BLECentral: NSObject {
             flushPendingMapScene()
         } catch {
             // Preserve the newest state for the next protocol-ready session.
-            if pendingNavigationState == nil {
+            if let state, pendingNavigationState == nil {
                 pendingNavigationState = state
+            } else if let cruiseInput, pendingCruiseInput == nil {
+                pendingCruiseInput = cruiseInput
             }
             recoverFromTransportError(error.localizedDescription)
             return
         }
 
-        if pendingNavigationState != nil {
+        if pendingNavigationState != nil || pendingCruiseInput != nil {
             scheduleNavigationTransmit()
         }
     }
@@ -1173,6 +1234,7 @@ final class ESP32BLECentral: NSObject {
     private func startHeartbeat() {
         heartbeatTask?.cancel()
         heartbeatTask = Task { @MainActor [weak self] in
+            var tick = 0
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(1))
                 guard !Task.isCancelled,
@@ -1208,6 +1270,15 @@ final class ESP32BLECentral: NSObject {
                     self.flushDisplaySettings()
                     self.flushPendingMapScene()
                     self.flushActionCameraState()
+                    tick += 1
+                    // Keep CRUISE speed alive even when Core Location pauses
+                    // fixes (stationary bike, background throttling).
+                    if tick % 5 == 0,
+                       self.pendingNavigationState == nil,
+                       let cruise = self.latestCruiseInput
+                    {
+                        self.queueCruiseSnapshot(cruise)
+                    }
                 } catch {
                     self.recoverFromTransportError(error.localizedDescription)
                     return

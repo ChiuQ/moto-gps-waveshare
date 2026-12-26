@@ -409,6 +409,7 @@ enum class NavigationState : std::uint8_t {
   Navigating = 3,
   Rerouting = 4,
   Arrived = 5,
+  Cruise = 6,
 };
 
 enum class Maneuver : std::uint8_t {

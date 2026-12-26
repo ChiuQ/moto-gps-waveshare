@@ -91,6 +91,11 @@ final class AppModel: ObservableObject {
     @Published private(set) var mapGatewayBaseURL: URL
     @Published private(set) var isUpdatingGateway = false
     private var runtime: SharedNavigationRuntime?
+    /// No-destination cruise telemetry: keeps the round-screen speed page and
+    /// navigation map alive whenever a real navigation session is not running.
+    private var isCruiseRunning = false
+    private var lastCruiseFix: NavigationFix?
+    private var cruiseDisplayPageName = "navigation"
     private var placeSearchTask: Task<Void, Never>?
     private var routePreviewTask: Task<Void, Never>?
     private var routePreviewRequestID: UInt32 = 1
@@ -132,10 +137,19 @@ final class AppModel: ObservableObject {
             guard let self else { return .failed }
             switch command.kind {
             case 0:
-                guard let runtime = self.runtime else { return .invalidState }
-                return runtime.selectDisplayPage(rawValue: command.page)
-                    ? .accepted
-                    : .unsupported
+                guard let pageName = Self.cruiseDisplayPageName(for: command.page) else {
+                    return .unsupported
+                }
+                if let runtime = self.runtime {
+                    guard runtime.selectDisplayPage(rawValue: command.page) else {
+                        return .unsupported
+                    }
+                    self.cruiseDisplayPageName = pageName
+                    return .accepted
+                }
+                self.cruiseDisplayPageName = pageName
+                self.emitCruiseSnapshot()
+                return .accepted
             case 20:
                 self.surroundingMap.setBrowseFocus(OfflineMapPointE6(latitudeE6: command.browseLatitudeE6,
                                                                      longitudeE6: command.browseLongitudeE6))
@@ -199,6 +213,7 @@ final class AppModel: ObservableObject {
         mediaController.start()
         bluetooth.connect()
         actionCamera.restore()
+        startCruiseMode()
 
         #if DEBUG
         // Command-line-only hook for a repeatable phone-to-round-screen smoke
@@ -288,6 +303,7 @@ final class AppModel: ObservableObject {
         case "navigating": return isDemoActive ? "正在演示导航" : "导航已发送到圆屏"
         case "rerouting": return "偏航，正在重新规划"
         case "arrived": return isDemoActive ? "演示完成" : "已经到达"
+        case "cruise": return "巡航模式"
         default: return "准备出发"
         }
     }
@@ -305,6 +321,7 @@ final class AppModel: ObservableObject {
         case "navigating": return deviceReady ? "手机可以锁屏并放入口袋" : "手机继续导航，圆屏连接后自动同步"
         case "rerouting": return "新路线生成后会自动同步到圆屏"
         case "arrived": return "本次导航已经完成"
+        case "cruise": return "实时车速与周边道路已同步到圆屏 · 选择终点后开始导航"
         default: return "选择终点后，路线会通过蓝牙发送到圆屏"
         }
     }
@@ -430,6 +447,7 @@ final class AppModel: ObservableObject {
 
         routePreviewTask?.cancel()
         routePreviewTask = nil
+        stopCruiseMode()
         surroundingMap.reset()
         runtime?.stop()
         let runtime = SharedNavigationRuntime(
@@ -451,11 +469,13 @@ final class AppModel: ObservableObject {
         isNavigationActive = started
         if !started {
             self.runtime = nil
+            startCruiseMode()
         }
     }
 
     func startDemoNavigation() {
         guard !isNavigationActive, !isUpdatingGateway else { return }
+        stopCruiseMode()
         surroundingMap.reset()
         runtime?.stop()
         let demoSession = DemoNavigationSession()
@@ -478,6 +498,7 @@ final class AppModel: ObservableObject {
         if !started {
             isDemoActive = false
             self.runtime = nil
+            startCruiseMode()
         }
     }
 
@@ -492,6 +513,7 @@ final class AppModel: ObservableObject {
         // on route preview with no obvious way back to the home/search screen.
         // Match the web shell: end → back to destination search.
         clearDestination()
+        startCruiseMode()
     }
 
     func selectRoutePreview(_ id: String) {
@@ -588,9 +610,83 @@ final class AppModel: ObservableObject {
         bluetooth.toggleConnection()
     }
 
+    // MARK: - No-destination cruise mode
+
+    private func startCruiseMode() {
+        guard !isNavigationActive, !isCruiseRunning else { return }
+        isCruiseRunning = true
+        do {
+            // CoreLocationNavigationSource is configured for ~1 Hz updates
+            // with kCLDistanceFilterNone and background location, so cruise
+            // speed decays to zero promptly even while parked.
+            try liveLocation.start(
+                onFix: { [weak self] fix in
+                    self?.handleCruiseFix(fix)
+                },
+                onFailure: { [weak self] _ in
+                    // Permission or GNSS errors must not raise a navigation
+                    // banner while cruising; authorization changes restart
+                    // updates via CoreLocationNavigationSource.
+                    self?.emitCruiseSnapshot()
+                }
+            )
+        } catch {
+            isCruiseRunning = false
+            lastCruiseFix = nil
+        }
+    }
+
+    private func stopCruiseMode() {
+        guard isCruiseRunning else { return }
+        isCruiseRunning = false
+        liveLocation.stop()
+    }
+
+    private func handleCruiseFix(_ fix: NavigationFix) {
+        guard isCruiseRunning, !isNavigationActive else { return }
+        lastCruiseFix = fix
+        emitCruiseSnapshot()
+
+        let hasFix = fix.horizontalAccuracyM >= 0 && fix.horizontalAccuracyM < 1_000
+        guard hasFix else { return }
+        // SurroundingMapStore and MapScene use GCJ-02; Core Location reports WGS-84.
+        let gcj02 = ChinaCoordinateTransform.wgs84ToGCJ02(fix.coordinate)
+        surroundingMap.update(
+            latitudeDeg: gcj02.latitudeDeg,
+            longitudeDeg: gcj02.longitudeDeg,
+            routePoints: []
+        )
+    }
+
+    private func emitCruiseSnapshot() {
+        guard isCruiseRunning, !isNavigationActive else { return }
+        let fix = lastCruiseFix
+        let hasFix = fix.map { $0.horizontalAccuracyM >= 0 && $0.horizontalAccuracyM < 1_000 } ?? false
+        bluetooth.sendCruiseSnapshot(
+            speedMPS: hasFix ? max(0, fix?.speedMps ?? 0) : 0,
+            headingDeg: hasFix ? (fix?.courseDeg ?? .nan) : .nan,
+            horizontalAccuracyM: fix?.horizontalAccuracyM ?? 0,
+            hasFix: hasFix,
+            displayPageName: cruiseDisplayPageName
+        )
+    }
+
+    private static func cruiseDisplayPageName(for rawValue: UInt8) -> String? {
+        switch rawValue {
+        case 0: return "navigation"
+        case 1: return "speed"
+        case 2: return "compass"
+        case 3: return "music"
+        case 4: return "camera"
+        case 5: return "weather"
+        default: return nil
+        }
+    }
+
     private func bind(_ runtime: SharedNavigationRuntime) {
         runtime.onSnapshot = { [weak self] snapshot in
             self?.navigation = snapshot
+            self?.cruiseDisplayPageName = snapshot.displayPageName
             if snapshot.stateName == "navigating" || snapshot.stateName == "arrived" {
                 self?.navigationFailure = nil
             }
