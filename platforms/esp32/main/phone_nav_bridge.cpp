@@ -1316,7 +1316,7 @@ void PhoneNavBridge::run_command_sender() {
 }
 #endif
 
-void PhoneNavBridge::queue_device_command(moto::ble::DeviceCommand command) {
+bool PhoneNavBridge::queue_device_command(moto::ble::DeviceCommand command) {
 #ifdef ESP_PLATFORM
   {
     const std::lock_guard<std::mutex> lock(command_mutex_);
@@ -1334,8 +1334,11 @@ void PhoneNavBridge::queue_device_command(moto::ble::DeviceCommand command) {
   if (task != nullptr) {
     xTaskNotifyGive(task);
   }
+  return true;
 #else
-  send_device_command(command);
+  // Host tests require the same negotiation/session/token gate that the
+  // deferred sender enforces on the device before acknowledging a command.
+  return send_device_command(command);
 #endif
 }
 
@@ -1368,8 +1371,7 @@ bool PhoneNavBridge::camera_command(bool recording, std::uint32_t token,
                            : moto::ble::DeviceCommandKind::CameraStopRecording;
   command.page = moto::ble::DisplayPage::Camera;
   command.camera_token = token;
-  static_cast<PhoneNavBridge*>(context)->queue_device_command(command);
-  return true;
+  return static_cast<PhoneNavBridge*>(context)->queue_device_command(command);
 }
 
 void PhoneNavBridge::demo_changed(uint8_t enabled, void* context) {

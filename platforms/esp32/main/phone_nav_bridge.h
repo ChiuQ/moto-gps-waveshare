@@ -89,7 +89,7 @@ class PhoneNavBridge {
   static void command_task(void* context);
   void run_command_sender();
 #endif
-  void queue_device_command(moto::ble::DeviceCommand command);
+  bool queue_device_command(moto::ble::DeviceCommand command);
   void send_page_command(moto_ui_page_t page);
   void send_music_command(moto_music_command_t command);
   bool send_device_command(moto::ble::DeviceCommand command);

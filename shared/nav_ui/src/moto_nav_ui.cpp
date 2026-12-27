@@ -856,14 +856,13 @@ void map_touch_event(lv_event_t *event) {
     const auto elapsed = lv_tick_elaps(ui.touch_started_ms);
     ui.map_activity_ms = lv_tick_get();
     if(ui.map_gesture == MapGesture::Pending) {
-        // Any clearly horizontal swipe commits the page immediately, at any
-        // speed and anywhere on the map. The old 500 ms / lower-HUD gate made
-        // slower glove swipes on the upper map fall through to Pan, so a left/
-        // right swipe sometimes did not change pages at all and felt stuck.
-        // Vertical or diagonal drags still pan, and long-press still zooms or
-        // rotates the map.
+        // Defer a slow horizontal drag on the upper map so deliberate panning
+        // still works; quick swipes and slow swipes over the lower HUD change
+        // pages immediately. The touch callback never blocks on BLE now, so
+        // responsiveness no longer depends on removing this gesture gate.
         const bool horizontal = ax > ay * 1.4F;
-        const bool page_swipe = horizontal && ax >= px(42);
+        const bool page_swipe = horizontal && ax >= px(42) &&
+                                (elapsed <= 500 || ui.touch_start.y >= px(260));
         if(page_swipe) {
             ui.map_owns_touch = ui.tap_pending = false;
             step_page(dx < 0, indev);
@@ -2878,6 +2877,9 @@ extern "C" void moto_nav_ui_show_boot_screen(void) {
     ui.screen = lv_screen_active();
     lv_obj_clean(ui.screen);
     create_battery_indicator(ui.screen);
+    // The boot mark fades in over true AMOLED black; the idle rim gauge must
+    // stay hidden until the full UI is created.
+    lv_obj_add_flag(ui.battery_arc, LV_OBJ_FLAG_HIDDEN);
     lv_obj_remove_flag(ui.screen, LV_OBJ_FLAG_SCROLLABLE);
     const lv_color_t boot_black = LV_COLOR_MAKE(0x00, 0x00, 0x00);
     const lv_color_t boot_white = LV_COLOR_MAKE(0xFF, 0xFF, 0xFF);

@@ -258,6 +258,10 @@ std::unordered_map<std::string, std::string> read_golden() {
   std::unordered_map<std::string, std::string> values;
   std::string line;
   while (std::getline(input, line)) {
+    // CRLF fixtures on Windows must compare identically on Linux CI.
+    while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) {
+      line.pop_back();
+    }
     if (line.empty() || line[0] == '#') {
       continue;
     }
