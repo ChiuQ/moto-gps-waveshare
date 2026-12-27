@@ -56,6 +56,11 @@ extern "C" void moto_nav_ui_set_map_focus_callback(moto_map_focus_callback_t, vo
 extern "C" void moto_nav_ui_set_demo_change_callback(
     moto_demo_change_callback_t,
     void*) {}
+extern "C" void moto_nav_ui_set_weather(const moto_ui_weather_t*) {}
+extern "C" void moto_nav_ui_set_brightness_callback(
+    moto_ui_brightness_callback_t,
+    void*) {}
+extern "C" void moto_nav_ui_set_brightness(uint8_t) {}
 
 namespace moto::test {
 

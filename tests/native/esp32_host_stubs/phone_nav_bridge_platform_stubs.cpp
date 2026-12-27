@@ -204,6 +204,21 @@ extern "C" void moto_nav_ui_set_demo_change_callback(
   demo_callback_context = context;
 }
 
+extern "C" void moto_nav_ui_set_weather(const moto_ui_weather_t* weather) {
+  (void)weather;
+}
+
+extern "C" void moto_nav_ui_set_brightness_callback(
+    moto_ui_brightness_callback_t callback,
+    void* context) {
+  (void)callback;
+  (void)context;
+}
+
+extern "C" void moto_nav_ui_set_brightness(uint8_t percent) {
+  (void)percent;
+}
+
 namespace moto::test {
 
 void reset_phone_nav_bridge_probe() {
